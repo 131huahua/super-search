@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "updated_at": "2026-12-21",
+  "platforms": [
+    {
+      "id": "alpha",
+      "name": "Alpha 社区",
+      "tier": "first",
+      "category": "测试/默认池",
+      "domains": ["alpha.example"],
+      "search": { "method": "site", "browser_adapter": "alpha" },
+      "read": { "method": "web_fetch" },
+      "browser_fallback": true,
+      "needs_login_in_browser": false
+    },
+    {
+      "id": "beta",
+      "name": "Beta 社交",
+      "kind": "social",
+      "tier": "optional",
+      "category": "测试/社交",
+      "domains": ["beta.example"],
+      "capabilities": ["search", "read"],
+      "auth": "browser_login",
+      "search": { "method": "site" },
+      "read": { "method": "web_fetch" },
+      "actions": {
+        "search": [{ "method": "site" }],
+        "read": [{ "method": "web_fetch" }, { "method": "browser", "role": "fallback" }]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "测试用"
+    }
+  ]
+}

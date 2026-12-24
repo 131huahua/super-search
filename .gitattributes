@@ -1,0 +1,27 @@
+# 兜底：其余文本按内容自动判定；没写规则的扩展名（LICENSE / NOTICE / .vbs）也走这条
+* text=auto
+
+# Windows 批处理与 PowerShell 脚本必须以 CRLF 落盘：
+# cmd.exe 解析 LF 换行的 .cmd 会错行执行（本项目实测过）。
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.psm1 text eol=crlf
+
+# 其余文本统一 LF，避免跨平台 diff 抖动
+*.ts   text eol=lf
+*.js   text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+*.yml  text eol=lf
+*.css  text eol=lf
+*.html text eol=lf
+
+# POSIX 侧同理：.sh 带 CRLF 会在 Linux 上直接 bad interpreter（/bin/sh^M），
+# systemd unit 也必须 LF，否则解析报错
+*.sh      text eol=lf
+*.service text eol=lf
+*.conf    text eol=lf
+
+# Windows 侧由 wscript 启动的隐藏启动器，和 .ps1 一样必须 CRLF
+*.vbs text eol=crlf

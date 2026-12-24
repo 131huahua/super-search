@@ -1,0 +1,60 @@
+{
+  "name": "super-search",
+  "version": "0.1.0",
+  "description": "Two-layer (language x network) multi-engine search MCP server",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "search",
+    "search-engine",
+    "meta-search",
+    "llm",
+    "agent"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "super-search": "dist/main.js"
+  },
+  "main": "dist/main.js",
+  "files": [
+    "dist",
+    "src",
+    "panel",
+    "config/config.example.json",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "stdio": "node dist/main.js --stdio",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "eval": "tsx scripts/eval.ts",
+    "doctor": "tsx scripts/doctor.ts",
+    "inspector": "npx -y @modelcontextprotocol/inspector@2.18.0 node dist/main.js --stdio",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@mozilla/readability": "^0.6.0",
+    "linkedom": "^0.18.0",
+    "undici": "^7.29.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

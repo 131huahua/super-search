@@ -1,0 +1,19 @@
+Super Search
+Copyright (c) 2026 Super Search contributors
+
+This product includes design ideas borrowed from the following projects.
+No source code from them is vendored into this repository's src/ directory.
+
+1. search2ai
+   https://github.com/fatwang2/search2ai
+   License: MIT
+   Borrowed: the shape of the provider interface and the sequential
+   fallback-with-warnings semantics used by the provider chain.
+
+2. open-websearch
+   https://github.com/Aas-ee/open-webSearch
+   License: Apache-2.0
+   Integrated as an external daemon started via npx; its response envelope
+   (status / data / error) is consumed over HTTP. No code is copied.
+
+Search engine names and trademarks belong to their respective owners.

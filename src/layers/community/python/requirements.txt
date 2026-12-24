@@ -1,0 +1,3 @@
+youke==1.1.4
+bcrypt==5.1.0
+pytest

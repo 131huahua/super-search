@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+coverage/
+
+# 真实配置与账本绝不入库
+config/config.json
+config/*.local.json
+.websearch/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pyo
+.venv/
+*.bak
+*.bak-*
+config/config.backup*

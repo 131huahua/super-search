@@ -1,0 +1,21 @@
+[Unit]
+Description=Super Search — multi-engine search MCP server
+Documentation=https://github.com/your-org/super-search
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# @REPO@ 由 scripts/install-service.sh 在安装时替换成本仓库的绝对路径
+WorkingDirectory=@REPO@
+# @NODE@ 由安装脚本替换成当前 node 的绝对路径：systemd --user 的 PATH
+# 通常不含 nvm/volta 目录，`env node` 会以 127 退出
+ExecStart=@NODE@ @REPO@/dist/main.js
+Restart=on-failure
+RestartSec=5
+# 日志走 journald：journalctl --user -u super-search -f
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

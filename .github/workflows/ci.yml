@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 同一分支的连续推送只保留最新一次：4 腿矩阵同时在跑旧提交纯属浪费 runner 与缓存
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # 只读源码 + 装依赖：显式收敛 token 权限；挂死时 20 分钟回收，而不是默认 6 小时
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    # 同时跑 Windows：这个项目有几处平台相关分支（taskkill 树杀、shell:true 起 npx、
+    # 计划任务），只在 ubuntu 上验证等于把它们排除在回归之外
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

@@ -1,0 +1,108 @@
+{
+  "configVersion": 1,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8787,
+    "authToken": ""
+  },
+  "network": {
+    "proxyUrl": "http://127.0.0.1:7897",
+    "probe": {
+      "direct": "https://www.baidu.com/",
+      "proxy": "https://www.google.com/generate_204"
+    },
+    "mode": "auto"
+  },
+  "policy": {
+    "mode": "free-only",
+    "budget": {
+      "monthlyCny": 5,
+      "totalCny": 0,
+      "perSearchMaxProviders": 3,
+      "timeoutMs": 6000
+    }
+  },
+  "routing": {
+    "secondaryPick": true,
+    "mergeWeights": {
+      "rank": 0.55,
+      "consensus": 0.25,
+      "trust": 0.15,
+      "freshness": 0.05
+    },
+    "weightPreset": "balanced",
+    "prefer": []
+  },
+  "cache": {
+    "ttlSec": 600
+  },
+  "providers": {
+    "exa": {
+      "enabled": true,
+      "key": "${EXA_API_KEY}"
+    },
+    "tavily": {
+      "enabled": true,
+      "key": "${TAVILY_API_KEY}"
+    },
+    "firecrawl": {
+      "enabled": true,
+      "key": "${FIRECRAWL_API_KEY}"
+    },
+    "brave": {
+      "enabled": true,
+      "key": "${BRAVE_API_KEY}"
+    },
+    "serper": {
+      "enabled": true,
+      "key": "${SERPER_API_KEY}"
+    },
+    "jina": {
+      "enabled": true,
+      "key": "${JINA_API_KEY}"
+    },
+    "bocha": {
+      "enabled": true,
+      "key": "${BOCHA_API_KEY}"
+    },
+    "zhipu": {
+      "enabled": true,
+      "key": "${ZHIPU_API_KEY}",
+      "engine": "search_pro"
+    },
+    "deepseek": {
+      "enabled": true,
+      "key": "${DEEPSEEK_API_KEY}"
+    },
+    "qianfan": {
+      "enabled": true,
+      "key": "${QIANFAN_KEY}",
+      "url": "https://qianfan.baidubce.com/v2/tools/web-search/mcp"
+    },
+    "freesearch-cn": {
+      "enabled": true
+    },
+    "freesearch-global": {
+      "enabled": true
+    },
+    "freesearch-global-startpage": {
+      "enabled": true
+    }
+  },
+  "community": {
+    "intentAuto": true,
+    "intentPlatforms": [
+      "xiaohongshu",
+      "zhihu",
+      "weibo"
+    ],
+    "disabled": []
+  },
+  "life": {
+    "pythonPath": "",
+    "locationDb": "",
+    "nearbyDb": "",
+    "stationCache": "",
+    "intentAuto": true
+  }
+}

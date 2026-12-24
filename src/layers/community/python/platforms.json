@@ -1,0 +1,3669 @@
+{
+  "version": 2,
+  "updated_at": "2026-12-25",
+  "notes": "社区/社交/视频搜索平台注册表（超聚合版）。tier: first=默认池（不点名也会搜）；optional=点名才搜；experimental=点名才搜且可能受登录/风控影响。search.method: site=8787 web_search 加 site: 限定；api=平台公开接口；browser=需要本机浏览器搜索。read.method: web_fetch=8787 读正文；browser=ego lite 兜底。可选 actions 字段用「每动作有序工具链」显式覆盖旧 search/read 派生规则，供以后加 trending/comments 等动作与新上游工具。measured 记录实测结果，未测的写明未测。 2026-12-24 阶段 3：新增 login_mode（none/optional/required）、primary_category + tags（允许重复）、region 与 default_egress，旧 category/search/read 字段保留兼容。",
+  "platforms": [
+    {
+      "id": "coolapk",
+      "name": "酷安",
+      "tier": "first",
+      "category": "数码/手机/路由",
+      "domains": [
+        "coolapk.com"
+      ],
+      "search": {
+        "method": "api",
+        "adapter": "coolapk_youke"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": false,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "youke 游客接口 search(type=feed) 可用（2026-12-03 起）",
+        "read": "2026-12-17 实测：web_fetch 与 ego lite 打开 feed 页都只显示「请用酷安手机APP扫码查看详情」，浏览器也读不到正文，不设浏览器兜底"
+      },
+      "login_mode": "none",
+      "primary_category": "数码/硬件",
+      "tags": [
+        "数码",
+        "手机",
+        "安卓",
+        "ROM",
+        "搞机"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "数码/硬件",
+          "authority": 1.0
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.55
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.45
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.35
+        }
+      ]
+    },
+    {
+      "id": "xiaohongshu",
+      "name": "小红书",
+      "tier": "first",
+      "category": "数码/手机/路由",
+      "domains": [
+        "xiaohongshu.com"
+      ],
+      "search": {
+        "method": "site",
+        "browser_adapter": "xiaohongshu"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site: 可用；--live 时走 ego lite 站内搜索（2026-12-17 实测 22 条，登录态正常）",
+        "read": "笔记页 web_fetch 可读正文（2026-12-17 实测 2172 字）"
+      },
+      "browser_read": [
+        ".note-content",
+        ".note-text",
+        "#detail-title"
+      ],
+      "login_mode": "required",
+      "primary_category": "生活/消费",
+      "tags": [
+        "生活",
+        "种草",
+        "测评",
+        "旅行",
+        "美食",
+        "数码"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "notes": "必须登录：站内搜索页与笔记正文都要登录态；匿名只有零散 site 索引，调用需 login=yes（在 ego lite 登录）",
+      "categories": [
+        {
+          "name": "生活/消费",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.6
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.5
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.3
+        }
+      ]
+    },
+    {
+      "id": "linuxdo",
+      "name": "Linux.do",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "linux.do"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site:linux.do 2026-12-17 实测可用",
+        "read": "web_fetch 403/502；ego lite 打开帖子页可读正文（.cooked，2026-12-17 实测 450 字）"
+      },
+      "browser_read": [
+        ".cooked"
+      ],
+      "login_mode": "optional",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "Linux",
+        "开发者",
+        "开源",
+        "技术",
+        "AI"
+      ],
+      "region": "cn",
+      "default_egress": "global",
+      "notes": "可选登录：不登录也能 site: 搜索与读公开帖；登录后可读需登录的帖子/更多内容（login=yes 优先走浏览器）",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.85
+        },
+        {
+          "name": "主机/服务器",
+          "authority": 0.75
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.7
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "nodeseek",
+      "name": "NodeSeek",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "nodeseek.com"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "site:nodeseek.com 2026-12-17 实测可用（站内无搜索，官方搜索框=Google site:）",
+        "read": "2026-12-17 M2 实测：web_fetch 有时可读（665 字），失败时 ego lite 打开帖子页可读正文（.post-content）"
+      },
+      "browser_read": [
+        ".post-content"
+      ],
+      "login_mode": "none",
+      "primary_category": "主机/服务器",
+      "tags": [
+        "VPS",
+        "主机",
+        "Linux",
+        "开发者",
+        "技术"
+      ],
+      "region": "cn",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "主机/服务器",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.8
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.6
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "enshan",
+      "name": "恩山无线论坛",
+      "tier": "first",
+      "category": "数码/手机/路由",
+      "domains": [
+        "right.com.cn"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site:right.com.cn 2026-12-17 实测可用；站内搜索要求登录",
+        "read": "web_fetch 被 ESA 拦；ego lite 打开帖子页仍弹阿里云 ESA 滑块验证（2026-12-17 实测，需要人在 ego 里过验证）"
+      },
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        "#thread_subject"
+      ],
+      "login_mode": "optional",
+      "primary_category": "数码/硬件",
+      "tags": [
+        "路由器",
+        "WiFi",
+        "网络",
+        "刷机",
+        "硬件"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "数码/硬件",
+          "authority": 1.0
+        },
+        {
+          "name": "主机/服务器",
+          "authority": 0.65
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "wuaipojie",
+      "name": "吾爱破解",
+      "tier": "first",
+      "category": "安全/逆向",
+      "domains": [
+        "52pojie.cn"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site:52pojie.cn 2026-12-17 实测可用；站内搜索需登录（访客跳 Bing site 搜索）",
+        "read": "2026-12-17 实测帖子页 web_fetch 可读全文（656–977 字，readability）"
+      },
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        "#thread_subject"
+      ],
+      "login_mode": "optional",
+      "primary_category": "安全/逆向",
+      "tags": [
+        "逆向",
+        "破解",
+        "安全",
+        "Windows",
+        "安卓"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "安全/逆向",
+          "authority": 1.0
+        },
+        {
+          "name": "用户脚本",
+          "authority": 0.55
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "pcbeta",
+      "name": "远景论坛",
+      "tier": "first",
+      "category": "Windows/硬件/主机",
+      "domains": [
+        "bbs.pcbeta.com"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site:bbs.pcbeta.com 2026-12-17 实测可用；站内搜索要求登录",
+        "read": "web_fetch 被滑块拦；ego lite 打开帖子页可读正文（#postlist td.t_f，2026-12-17 实测 1863 字）"
+      },
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        "#thread_subject"
+      ],
+      "login_mode": "optional",
+      "primary_category": "数码/硬件",
+      "tags": [
+        "Windows",
+        "系统",
+        "硬件",
+        "装机",
+        "远景"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "数码/硬件",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "kafan",
+      "name": "卡饭论坛",
+      "tier": "first",
+      "category": "安全/逆向",
+      "domains": [
+        "bbs.kafan.cn"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site:bbs.kafan.cn 2026-12-17 实测可用；站内搜索要求登录",
+        "read": "2026-12-17 全量实测某帖 web_fetch 可读 1095 字（readability）；另一页只返回 336 字页脚——不稳定，失败走浏览器"
+      },
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        "#thread_subject"
+      ],
+      "login_mode": "optional",
+      "primary_category": "安全/逆向",
+      "tags": [
+        "杀毒",
+        "安全",
+        "Windows",
+        "软件"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "安全/逆向",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.7
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "tampermonkey",
+      "name": "油猴中文网",
+      "tier": "first",
+      "category": "用户脚本/油猴",
+      "domains": [
+        "bbs.tampermonkey.net.cn"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "site:bbs.tampermonkey.net.cn 2026-12-17 实测可用",
+        "read": "web_fetch 403/502；ego lite 打开帖子页可读正文（#postlist td.t_f，2026-12-17 实测 11253 字）"
+      },
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        "#thread_subject"
+      ],
+      "login_mode": "none",
+      "primary_category": "用户脚本",
+      "tags": [
+        "油猴",
+        "脚本",
+        "浏览器",
+        "教程"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "用户脚本",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "v2ex",
+      "name": "V2EX",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "v2ex.com"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "site:v2ex.com 2026-12-17 实测可用；站内直搜弹 Cloudflare 验证",
+        "read": "2026-12-17 实测帖子页可读（454 字）；tag 列表页过短会判失败"
+      },
+      "browser_read": [
+        ".topic_content",
+        ".markdown_body"
+      ],
+      "actions": {
+        "trending": [
+          {
+            "method": "hot",
+            "adapter": "v2ex_hot"
+          }
+        ]
+      },
+      "capabilities": [
+        "search",
+        "read",
+        "trending"
+      ],
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "开发者",
+        "技术",
+        "创意",
+        "分享",
+        "程序员"
+      ],
+      "region": "cn",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "主机/服务器",
+          "authority": 0.7
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.6
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.4
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "greasyfork",
+      "name": "Greasy Fork",
+      "tier": "first",
+      "category": "用户脚本/油猴",
+      "domains": [
+        "greasyfork.org"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "site:greasyfork.org 2026-12-17 实测可用；直连 403，ego 里弹 Cloudflare 安全验证",
+        "read": "2026-12-17 实测 web_fetch 可读脚本页（1272 字，readability）"
+      },
+      "browser_read": [
+        "#script-info",
+        "main"
+      ],
+      "login_mode": "none",
+      "primary_category": "用户脚本",
+      "tags": [
+        "油猴",
+        "脚本",
+        "开源"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "用户脚本",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "openuserjs",
+      "name": "OpenUserJS",
+      "tier": "first",
+      "category": "用户脚本/油猴",
+      "domains": [
+        "openuserjs.org"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": false,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "site:openuserjs.org 2026-12-17 实测可用",
+        "read": "2026-12-17 实测 web_fetch 可读（8654 字，readability）"
+      },
+      "browser_read": [
+        "main"
+      ],
+      "login_mode": "none",
+      "primary_category": "用户脚本",
+      "tags": [
+        "油猴",
+        "脚本",
+        "开源"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "用户脚本",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        }
+      ],
+      "notes": "；出口实测：直连不稳定（github.com 多次超时，api.github.com 可通，raw 不通），默认代理"
+    },
+    {
+      "id": "scriptcat",
+      "name": "ScriptCat 脚本站",
+      "tier": "first",
+      "category": "用户脚本/油猴",
+      "domains": [
+        "scriptcat.org"
+      ],
+      "search": {
+        "method": "browser",
+        "note": "site:scriptcat.org 只返回搜索页/图标，不返脚本结果；站内搜索页需浏览器（M2）",
+        "browser_adapter": "scriptcat"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "2026-12-17 实测：ego lite 搜索页可用，但无关词会退回热门脚本，需按关键词过滤；命中才返回",
+        "read": "web_fetch 搜索页可抓"
+      },
+      "login_mode": "none",
+      "primary_category": "用户脚本",
+      "tags": [
+        "脚本",
+        "浏览器扩展",
+        "油猴"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "用户脚本",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "hackernews",
+      "name": "Hacker News",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "news.ycombinator.com"
+      ],
+      "search": {
+        "method": "api",
+        "adapter": "hackernews"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": false,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "Algolia 搜索 API 200 JSON，免登录（2026-12-17 实测）",
+        "read": "2026-12-17 实测 web_fetch 可读（1217 字）"
+      },
+      "browser_read": [
+        ".toptext",
+        ".comment",
+        "main"
+      ],
+      "actions": {
+        "trending": [
+          {
+            "method": "hot",
+            "adapter": "hackernews_hot"
+          }
+        ]
+      },
+      "capabilities": [
+        "search",
+        "read",
+        "trending"
+      ],
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "技术",
+        "创业",
+        "AI",
+        "海外",
+        "新闻"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.8
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.7
+        },
+        {
+          "name": "学术/论文",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "lobsters",
+      "name": "Lobsters",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "lobste.rs"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "site:lobste.rs 英文词可用，中文数字词质量差（2026-12-17 实测）",
+        "read": "2026-12-17 web_fetch 结果不稳定：某帖子页可读 592 字，另有页面被 Anubis 拦"
+      },
+      "browser_read": [
+        ".story_liner",
+        ".comment",
+        "main"
+      ],
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "技术",
+        "编程",
+        "海外",
+        "链接聚合"
+      ],
+      "region": "global",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "主机/服务器",
+          "authority": 0.6
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "stackoverflow",
+      "name": "Stack Overflow",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "stackoverflow.com"
+      ],
+      "search": {
+        "method": "api",
+        "adapter": "stackexchange"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "api.stackexchange.com 200 JSON，免登录（2026-12-17 实测）",
+        "read": "2026-12-17 全量实测：web_fetch 帖子页 HTTP 502（上游 403），需浏览器兜底（M2）；中文查询 API 返回无关结果，已被匹配过滤为 0 条"
+      },
+      "browser_read": [
+        ".s-prose",
+        "[itemprop='text']"
+      ],
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "编程",
+        "问答",
+        "技术",
+        "海外"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "level1techs",
+      "name": "Level1Techs Forum",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "forum.level1techs.com"
+      ],
+      "search": {
+        "method": "api",
+        "adapter": "level1techs"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": false,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "Discourse /search.json 200 JSON（2026-12-17 实测）；中文词可能 0 条，英文词可返回",
+        "read": "未实测"
+      },
+      "login_mode": "none",
+      "primary_category": "主机/服务器",
+      "tags": [
+        "硬件",
+        "服务器",
+        "技术",
+        "海外",
+        "论坛"
+      ],
+      "region": "global",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "主机/服务器",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.8
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "reddit",
+      "name": "Reddit",
+      "tier": "first",
+      "category": "开发者/技术综合",
+      "domains": [
+        "reddit.com"
+      ],
+      "search": {
+        "method": "browser",
+        "note": "site:reddit.com 返回域外结果不可靠；网页搜索 ego 可打开，需浏览器（M2）",
+        "browser_adapter": "reddit"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "measured": {
+        "search": "2026-12-17 实测：ego lite 网页搜索可用（17 条评论链接）",
+        "read": "web_fetch 帖子页可读正文（2026-12-17 实测 19917 字）"
+      },
+      "login_mode": "none",
+      "primary_category": "社区/问答",
+      "tags": [
+        "综合",
+        "海外",
+        "兴趣",
+        "讨论"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "社区/问答",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.7
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.6
+        },
+        {
+          "name": "主机/服务器",
+          "authority": 0.5
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "xda",
+      "name": "XDA Forums",
+      "tier": "first",
+      "category": "数码/手机/路由",
+      "domains": [
+        "xdaforums.com"
+      ],
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "measured": {
+        "search": "site:xdaforums.com 2026-12-17 实测可用；站内搜索强制登录",
+        "read": "web_fetch 403/502；ego lite 打开帖子页可读正文（.message-body .bbWrapper，2026-12-17 实测 9122 字）"
+      },
+      "browser_read": [
+        ".message-body .bbWrapper",
+        ".bbWrapper"
+      ],
+      "login_mode": "optional",
+      "primary_category": "数码/硬件",
+      "tags": [
+        "安卓",
+        "刷机",
+        "ROM",
+        "手机",
+        "海外"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "数码/硬件",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "zhihu",
+      "name": "知乎",
+      "kind": "qa",
+      "tier": "optional",
+      "category": "问答/技术/综合",
+      "domains": [
+        "zhihu.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "site:zhihu.com 发现；回答页 web_fetch 常被登录墙/反爬拦，失败走 ego lite 浏览器兜底；站内搜索与部分回答需登录",
+      "browser_read": [
+        ".RichContent-inner",
+        ".Post-RichText",
+        ".QuestionAnswer-content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:zhihu.com 经 8787 可用（2026-12-21 实测返回 2 条）",
+        "read": "2026-12-21 实测：zhuanlan 文章页 web_fetch 403；浏览器兜底当次报 ego task ended，待复测"
+      },
+      "login_mode": "optional",
+      "primary_category": "社区/问答",
+      "tags": [
+        "问答",
+        "知识",
+        "科技",
+        "AI",
+        "测评"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "社区/问答",
+          "authority": 1.0
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.7
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.7
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.5
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        },
+        {
+          "name": "学术/论文",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "weibo",
+      "name": "微博",
+      "kind": "social",
+      "tier": "experimental",
+      "category": "社交/热点",
+      "domains": [
+        "weibo.com",
+        "m.weibo.cn"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "site:weibo.com / m.weibo.cn 发现；微博正文页常跳登录或移动端限制，实验性；后续可加站内搜索 API 或付费 vendor 步骤",
+      "browser_read": [
+        ".WB_text",
+        ".weibo-text",
+        "article"
+      ],
+      "measured": {
+        "search": "site:weibo.com / m.weibo.cn 经 8787 可用（2026-12-21 实测返回 2 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "社交",
+        "热点",
+        "新闻",
+        "娱乐",
+        "测评"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 1.0
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.5
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "douyin",
+      "name": "抖音",
+      "kind": "video",
+      "tier": "experimental",
+      "category": "短视频",
+      "domains": [
+        "douyin.com",
+        "iesdouyin.com"
+      ],
+      "capabilities": [
+        "search",
+        "read",
+        "trending"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ],
+        "trending": [
+          {
+            "method": "hot",
+            "adapter": "douyin_hot"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "无公开关键词搜索 API：先走 site:douyin.com / iesdouyin.com 发现，再读详情页（web_fetch→浏览器兜底）；签名/风控风险高，实验性；后续可接浏览器搜索或 TikHub/Apify 等 vendor 步骤",
+      "browser_read": [
+        "[data-e2e='video-desc']",
+        ".video-info-detail",
+        "article"
+      ],
+      "measured": {
+        "search": "site:douyin.com / iesdouyin.com 经 8787 可用（2026-12-21 实测返回 2 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "视频/短视频",
+      "tags": [
+        "短视频",
+        "娱乐",
+        "生活",
+        "直播"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "视频/短视频",
+          "authority": 1.0
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.6
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "bilibili",
+      "name": "哔哩哔哩",
+      "kind": "video",
+      "tier": "optional",
+      "category": "视频/教程",
+      "domains": [
+        "bilibili.com",
+        "b23.tv"
+      ],
+      "capabilities": [
+        "search",
+        "read",
+        "trending"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ],
+        "trending": [
+          {
+            "method": "hot",
+            "adapter": "bilibili_hot"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "site:bilibili.com 发现 + 视频详情页读取；字幕/转录留待后续 action（如 media_transcript）",
+      "browser_read": [
+        ".video-title",
+        ".desc-info-text",
+        ".video-desc",
+        "h1",
+        "article"
+      ],
+      "measured": {
+        "search": "site:bilibili.com 经 8787 可用（2026-12-21 实测返回 2 条）",
+        "read": "2026-12-21 实测视频页 web_fetch 可读（7863 字）"
+      },
+      "login_mode": "none",
+      "primary_category": "视频/短视频",
+      "tags": [
+        "视频",
+        "教程",
+        "二次元",
+        "科技",
+        "学习"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "视频/短视频",
+          "authority": 1.0
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.6
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.3
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.45
+        }
+      ]
+    },
+    {
+      "id": "twitter",
+      "name": "X / Twitter",
+      "kind": "social",
+      "tier": "experimental",
+      "category": "社交/海外",
+      "domains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "当前先走 site:x.com 发现 + 浏览器兜底；站内搜索质量一般，后续接 bird/GraphQL 或官方 API 作为 search 首选步骤（改 actions 即可）",
+      "browser_read": [
+        "article[data-testid='tweet']",
+        "[data-testid='tweetText']",
+        "article"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "社交",
+        "海外",
+        "AI",
+        "科技",
+        "实时"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.7
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.3
+        }
+      ]
+    },
+    {
+      "id": "juejin",
+      "name": "掘金",
+      "kind": "community",
+      "tier": "optional",
+      "category": "开发者/技术综合",
+      "domains": [
+        "juejin.cn"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "api",
+        "adapter": "juejin"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "api",
+            "adapter": "juejin"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "site:juejin.cn 发现 + 文章页读取",
+      "browser_read": [
+        ".markdown-body",
+        "article"
+      ],
+      "measured": {
+        "search": "api.juejin.cn 搜索 API 免登录可用（2026-12-21 实测）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "前端",
+        "后端",
+        "开发者",
+        "技术",
+        "博客"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "hostloc",
+      "name": "HostLoc",
+      "kind": "community",
+      "tier": "optional",
+      "category": "主机/服务器",
+      "domains": [
+        "hostloc.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "HostLoc 帖页有登录墙（请先登录），失败时浏览器兜底需登录态",
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        "#thread_subject"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "主机/服务器",
+      "tags": [
+        "VPS",
+        "主机",
+        "服务器",
+        "论坛",
+        "交流"
+      ],
+      "region": "cn",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "主机/服务器",
+          "authority": 1.0
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "chiphell",
+      "name": "Chiphell",
+      "kind": "community",
+      "tier": "optional",
+      "category": "数码/硬件",
+      "domains": [
+        "chiphell.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "Chiphell 站内搜索/部分版块需登录；site: 发现 + 浏览器兜底",
+      "browser_read": [
+        "#postlist td.t_f",
+        "td.t_f",
+        ".t_f",
+        "article"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "数码/硬件",
+      "tags": [
+        "硬件",
+        "装机",
+        "数码",
+        "DIY",
+        "高端"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "数码/硬件",
+          "authority": 1.0
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "lowendtalk",
+      "name": "LowEndTalk",
+      "kind": "community",
+      "tier": "optional",
+      "category": "主机/海外",
+      "domains": [
+        "lowendtalk.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "site:lowendtalk.com 发现 + 帖页读取；部分讨论需登录时走浏览器兜底",
+      "browser_read": [
+        "article",
+        ".Message.userContent",
+        ".ItemDiscussion"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "主机/服务器",
+      "tags": [
+        "VPS",
+        "主机",
+        "服务器",
+        "海外",
+        "优惠"
+      ],
+      "region": "global",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "主机/服务器",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "servethehome",
+      "name": "ServeTheHome",
+      "kind": "community",
+      "tier": "optional",
+      "category": "主机/硬件",
+      "domains": [
+        "servethehome.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "site:servethehome.com 发现 + 论坛帖页读取",
+      "browser_read": [
+        ".message-body .bbWrapper",
+        ".bbWrapper",
+        "article"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "主机/服务器",
+      "tags": [
+        "服务器",
+        "硬件",
+        "企业级",
+        "海外",
+        "论坛"
+      ],
+      "region": "global",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "主机/服务器",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "kanxue",
+      "name": "看雪论坛",
+      "kind": "community",
+      "tier": "optional",
+      "category": "安全/逆向",
+      "domains": [
+        "kanxue.com",
+        "bbs.kanxue.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "看雪站内搜索/部分帖需登录；site: 发现 + 浏览器兜底",
+      "browser_read": [
+        ".post-content",
+        ".thread-content",
+        ".content",
+        "article"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "安全/逆向",
+      "tags": [
+        "逆向",
+        "安全",
+        "破解",
+        "Windows",
+        "安卓"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "安全/逆向",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "tieba",
+      "name": "百度贴吧",
+      "kind": "community",
+      "tier": "optional",
+      "category": "综合社区/兴趣吧",
+      "domains": [
+        "tieba.baidu.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "百度贴吧：site:tieba.baidu.com 发现 + 帖子页读取；部分吧需登录/有验证",
+      "browser_read": [
+        ".d_post_content",
+        ".p_content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:tieba.baidu.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "社区/问答",
+      "tags": [
+        "兴趣",
+        "综合",
+        "讨论",
+        "生活"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "社区/问答",
+          "authority": 1.0
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "douban",
+      "name": "豆瓣",
+      "kind": "community",
+      "tier": "optional",
+      "category": "书影音/小组",
+      "domains": [
+        "douban.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "豆瓣：书影音条目、小组讨论与日记；部分小组/条目需登录",
+      "browser_read": [
+        "#link-report",
+        ".topic-content",
+        ".article",
+        "article"
+      ],
+      "measured": {
+        "search": "site:douban.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "生活/消费",
+      "tags": [
+        "书影音",
+        "小组",
+        "文化",
+        "评论",
+        "生活"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "生活/消费",
+          "authority": 1.0
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.8
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "hupu",
+      "name": "虎扑",
+      "kind": "community",
+      "tier": "optional",
+      "category": "体育/数码/步行街",
+      "domains": [
+        "hupu.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "虎扑步行街/数码区讨论；部分板块需 App 或登录查看",
+      "browser_read": [
+        ".thread-content-detail",
+        ".detail-content",
+        ".bbs-content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:hupu.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "社区/问答",
+      "tags": [
+        "体育",
+        "数码",
+        "步行街",
+        "讨论",
+        "生活"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "社区/问答",
+          "authority": 0.8
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.8
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.7
+        }
+      ]
+    },
+    {
+      "id": "smzdm",
+      "name": "什么值得买",
+      "kind": "shopping",
+      "tier": "optional",
+      "category": "购物/优惠/晒单",
+      "domains": [
+        "smzdm.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "什么值得买好价/晒单/攻略；部分爆料页需登录看完整价格",
+      "browser_read": [
+        ".article_content",
+        ".baoliao-detail",
+        "article"
+      ],
+      "measured": {
+        "search": "site:smzdm.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "生活/消费",
+      "tags": [
+        "购物",
+        "优惠",
+        "晒单",
+        "攻略",
+        "消费"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "生活/消费",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.7
+        }
+      ]
+    },
+    {
+      "id": "sspai",
+      "name": "少数派",
+      "kind": "dev",
+      "tier": "optional",
+      "category": "效率/数码/教程",
+      "domains": [
+        "sspai.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "少数派效率/数码长文与教程",
+      "browser_read": [
+        ".article-body",
+        ".wangEditor-txt",
+        "article"
+      ],
+      "measured": {
+        "search": "site:sspai.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "数码/硬件",
+      "tags": [
+        "效率",
+        "数码",
+        "教程",
+        "长文",
+        "软件"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "数码/硬件",
+          "authority": 0.9
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.7
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "xueqiu",
+      "name": "雪球",
+      "kind": "finance",
+      "tier": "optional",
+      "category": "财经/股票讨论",
+      "domains": [
+        "xueqiu.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "雪球个股/基金讨论与热帖；帖子页常要求登录 Cookie",
+      "browser_read": [
+        ".article__bd__detail",
+        ".status-content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:xueqiu.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "金融/预测",
+      "tags": [
+        "股票",
+        "基金",
+        "财经",
+        "投资"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "金融/预测",
+          "authority": 1.0
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "nowcoder",
+      "name": "牛客网",
+      "kind": "qa",
+      "tier": "optional",
+      "category": "求职/笔试/面经",
+      "domains": [
+        "nowcoder.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "牛客讨论区/面经；部分帖子与题库需登录",
+      "browser_read": [
+        ".nc-post-content",
+        ".question-main",
+        "article"
+      ],
+      "measured": {
+        "search": "site:nowcoder.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "求职/教育",
+      "tags": [
+        "求职",
+        "面经",
+        "笔试",
+        "互联网",
+        "教育"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "求职/教育",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.7
+        }
+      ]
+    },
+    {
+      "id": "csdn",
+      "name": "CSDN",
+      "kind": "dev",
+      "tier": "optional",
+      "category": "开发者/博客",
+      "domains": [
+        "csdn.net"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "CSDN 博客/问答；部分文章需登录或关注博主",
+      "browser_read": [
+        "#content_views",
+        ".article_content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:csdn.net 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "博客",
+        "编程",
+        "技术",
+        "问答",
+        "教程"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "cnblogs",
+      "name": "博客园",
+      "kind": "dev",
+      "tier": "optional",
+      "category": "开发者/博客",
+      "domains": [
+        "cnblogs.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "博客园技术随笔",
+      "browser_read": [
+        "#cnblogs_post_body",
+        ".postBody",
+        "article"
+      ],
+      "measured": {
+        "search": "site:cnblogs.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "博客",
+        "技术",
+        "编程",
+        "随笔"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "学术/论文",
+          "authority": 0.3
+        }
+      ]
+    },
+    {
+      "id": "segmentfault",
+      "name": "SegmentFault 思否",
+      "kind": "qa",
+      "tier": "optional",
+      "category": "开发者/问答",
+      "domains": [
+        "segmentfault.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "思否技术问答与专栏文章",
+      "browser_read": [
+        ".article-content",
+        ".content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:segmentfault.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "问答",
+        "技术",
+        "专栏",
+        "编程"
+      ],
+      "region": "cn",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "oschina",
+      "name": "开源中国",
+      "kind": "dev",
+      "tier": "optional",
+      "category": "开源/开发者",
+      "domains": [
+        "oschina.net"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "开源中国资讯/博客/软件库",
+      "browser_read": [
+        ".article-detail",
+        ".content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:oschina.net 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "开源",
+        "资讯",
+        "博客",
+        "软件"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "freebuf",
+      "name": "FreeBuf",
+      "kind": "security",
+      "tier": "optional",
+      "category": "安全资讯/研究",
+      "domains": [
+        "freebuf.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "FreeBuf 安全资讯与漏洞分析",
+      "browser_read": [
+        ".article-content",
+        ".content-detail",
+        "article"
+      ],
+      "measured": {
+        "search": "site:freebuf.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "安全/逆向",
+      "tags": [
+        "安全",
+        "资讯",
+        "漏洞",
+        "攻防"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "安全/逆向",
+          "authority": 1.0
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.6
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "xz",
+      "name": "先知社区",
+      "kind": "security",
+      "tier": "optional",
+      "category": "安全/漏洞/攻防",
+      "domains": [
+        "xz.aliyun.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "阿里云先知社区安全文章；部分文章需登录",
+      "browser_read": [
+        ".article-content",
+        ".content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:xz.aliyun.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "安全/逆向",
+      "tags": [
+        "安全",
+        "漏洞",
+        "攻防",
+        "阿里云"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "安全/逆向",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "36kr",
+      "name": "36氪",
+      "kind": "news",
+      "tier": "optional",
+      "category": "科技创投/资讯",
+      "domains": [
+        "36kr.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "36氪科技创投资讯与快讯",
+      "browser_read": [
+        ".articleDetailContent",
+        ".article-content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:36kr.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "科技",
+        "创投",
+        "商业",
+        "新闻"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 1.0
+        },
+        {
+          "name": "金融/预测",
+          "authority": 0.5
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "ithome",
+      "name": "IT之家",
+      "kind": "news",
+      "tier": "optional",
+      "category": "科技资讯/数码",
+      "domains": [
+        "ithome.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "IT之家科技新闻与数码资讯",
+      "browser_read": [
+        ".post_content",
+        "#paragraph",
+        "article"
+      ],
+      "measured": {
+        "search": "site:ithome.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "科技",
+        "数码",
+        "新闻",
+        "IT"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 1.0
+        },
+        {
+          "name": "数码/硬件",
+          "authority": 0.8
+        }
+      ]
+    },
+    {
+      "id": "wechat",
+      "name": "微信公众号",
+      "kind": "news",
+      "tier": "experimental",
+      "category": "公众号长文/资讯",
+      "domains": [
+        "mp.weixin.qq.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "微信公众号文章：site:mp.weixin.qq.com 发现；部分文章有验证页，浏览器兜底可能触发人工验证；后续可接 Wechat2RSS/TikHub 步骤",
+      "browser_read": [
+        "#js_content",
+        ".rich_media_content",
+        "article"
+      ],
+      "measured": {
+        "search": "site:mp.weixin.qq.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "公众号",
+        "长文",
+        "资讯",
+        "微信"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 0.9
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.7
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.6
+        },
+        {
+          "name": "学术/论文",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "toutiao",
+      "name": "今日头条",
+      "kind": "news",
+      "tier": "optional",
+      "category": "资讯/头条",
+      "domains": [
+        "toutiao.com"
+      ],
+      "capabilities": [
+        "search",
+        "read",
+        "trending"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ],
+        "trending": [
+          {
+            "method": "hot",
+            "adapter": "toutiao_hot"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "今日头条文章搜索 + 热榜（toutiao.com/hot-event 接口，免登录）；部分正文页需 JS",
+      "browser_read": [
+        "article",
+        ".article-content",
+        ".tt-article-content"
+      ],
+      "measured": {
+        "search": "site:toutiao.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "新闻",
+        "资讯",
+        "头条",
+        "热点"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 1.0
+        },
+        {
+          "name": "视频/短视频",
+          "authority": 0.8
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "kuaishou",
+      "name": "快手",
+      "kind": "video",
+      "tier": "experimental",
+      "category": "短视频",
+      "domains": [
+        "kuaishou.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "快手短视频：site:kuaishou.com 发现；正文/视频说明多需登录或 App",
+      "browser_read": [
+        ".video-info",
+        "article",
+        "h1"
+      ],
+      "measured": {
+        "search": "site:kuaishou.com 经 8787 可用（2026-12-21 实测 3 条，含官网稿）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "视频/短视频",
+      "tags": [
+        "短视频",
+        "直播",
+        "娱乐",
+        "生活"
+      ],
+      "region": "cn",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "视频/短视频",
+          "authority": 1.0
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "kind": "video",
+      "tier": "optional",
+      "category": "视频/教程",
+      "domains": [
+        "youtube.com",
+        "youtu.be"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "YouTube：site:youtube.com 发现视频页；字幕/转录留待后续 media_transcript 动作（可接 yt-dlp）",
+      "browser_read": [
+        "#description",
+        "ytd-watch-metadata",
+        "h1"
+      ],
+      "measured": {
+        "search": "site:youtube.com 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "视频/短视频",
+      "tags": [
+        "视频",
+        "教程",
+        "海外",
+        "博主",
+        "学习"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "视频/短视频",
+          "authority": 1.0
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        },
+        {
+          "name": "学术/论文",
+          "authority": 0.4
+        }
+      ]
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "kind": "video",
+      "tier": "experimental",
+      "category": "海外短视频",
+      "domains": [
+        "tiktok.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "browser_login",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": true,
+      "notes": "TikTok：site:tiktok.com 发现；页面常需 JS/登录，后续可接付费 vendor 或 TikTok API",
+      "browser_read": [
+        "[data-e2e='browse-video-desc']",
+        "article",
+        "h1"
+      ],
+      "measured": {
+        "search": "未实测（2026-12-21 加入）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "optional",
+      "primary_category": "视频/短视频",
+      "tags": [
+        "短视频",
+        "海外",
+        "娱乐",
+        "社交"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "视频/短视频",
+          "authority": 1.0
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub",
+      "kind": "code",
+      "tier": "optional",
+      "category": "代码/仓库/Issue",
+      "domains": [
+        "github.com"
+      ],
+      "capabilities": [
+        "search",
+        "read",
+        "code_search"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "api",
+        "adapter": "github"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "api",
+            "adapter": "github"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "GitHub 仓库/Issue/PR/代码搜索 + API 读 README/Issue/代码文件；搜索与读正文优先走 GitHub REST API（带 GITHUB_TOKEN 或本机 gh auth token：提额、可搜代码、可读私有仓库）；API 不支持再回落 web_fetch→浏览器。默认走代理（直连不稳定）",
+      "browser_read": [
+        ".markdown-body",
+        "article"
+      ],
+      "measured": {
+        "search": "api.github.com 搜索 API 匿名可用（2026-12-21 实测）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "开源",
+        "代码",
+        "AI",
+        "Issue",
+        "项目"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.9
+        },
+        {
+          "name": "学术/论文",
+          "authority": 0.4
+        },
+        {
+          "name": "主机/服务器",
+          "authority": 0.3
+        }
+      ]
+    },
+    {
+      "id": "arxiv",
+      "name": "arXiv",
+      "kind": "papers",
+      "tier": "optional",
+      "category": "学术论文",
+      "domains": [
+        "arxiv.org"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "api",
+        "adapter": "arxiv"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "api",
+            "adapter": "arxiv"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "arXiv 论文搜索（export.arxiv.org Atom API，免 key）",
+      "browser_read": [
+        "blockquote.abstract",
+        ".abstract",
+        "article"
+      ],
+      "measured": {
+        "search": "export.arxiv.org API 可用（2026-12-21 实测）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "学术/论文",
+      "tags": [
+        "论文",
+        "AI",
+        "科研",
+        "学术",
+        "预印本"
+      ],
+      "region": "global",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "学术/论文",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.9
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "polymarket",
+      "name": "Polymarket",
+      "kind": "finance",
+      "tier": "optional",
+      "category": "预测市场/事件概率",
+      "domains": [
+        "polymarket.com"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "api",
+        "adapter": "polymarket"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "api",
+            "adapter": "polymarket"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "Polymarket 预测市场事件（gamma-api public-search，免 key）",
+      "browser_read": [
+        "article",
+        "main"
+      ],
+      "measured": {
+        "search": "gamma-api.polymarket.com 可用（2026-12-21 实测）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "金融/预测",
+      "tags": [
+        "预测市场",
+        "事件",
+        "概率",
+        "海外"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "金融/预测",
+          "authority": 1.0
+        },
+        {
+          "name": "新闻/资讯",
+          "authority": 0.5
+        }
+      ]
+    },
+    {
+      "id": "devto",
+      "name": "DEV Community",
+      "kind": "dev",
+      "tier": "optional",
+      "category": "海外开发者社区",
+      "domains": [
+        "dev.to"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "DEV.to 英文技术文章（site:dev.to 发现）",
+      "browser_read": [
+        "#article-body",
+        ".crayons-article__body",
+        "article"
+      ],
+      "measured": {
+        "search": "site:dev.to 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "开发者/开源",
+      "tags": [
+        "开发者",
+        "博客",
+        "海外",
+        "编程"
+      ],
+      "region": "global",
+      "default_egress": "cn",
+      "categories": [
+        {
+          "name": "开发者/开源",
+          "authority": 1.0
+        },
+        {
+          "name": "AI/大模型",
+          "authority": 0.6
+        }
+      ]
+    },
+    {
+      "id": "bluesky",
+      "name": "Bluesky",
+      "kind": "social",
+      "tier": "optional",
+      "category": "去中心社交",
+      "domains": [
+        "bsky.app"
+      ],
+      "capabilities": [
+        "search",
+        "read"
+      ],
+      "auth": "none",
+      "search": {
+        "method": "site"
+      },
+      "read": {
+        "method": "web_fetch"
+      },
+      "actions": {
+        "search": [
+          {
+            "method": "site"
+          }
+        ],
+        "read": [
+          {
+            "method": "web_fetch"
+          },
+          {
+            "method": "browser",
+            "role": "fallback"
+          }
+        ]
+      },
+      "browser_fallback": true,
+      "needs_login_in_browser": false,
+      "notes": "Bluesky：site:bsky.app 发现帖子；公共 searchPosts API 本机直连 403，暂走 site:",
+      "browser_read": [
+        "article",
+        "[data-testid='postText']"
+      ],
+      "measured": {
+        "search": "site:bsky.app 经 8787 可用（2026-12-21 实测 3 条）",
+        "read": "未实测（2026-12-21 加入）"
+      },
+      "login_mode": "none",
+      "primary_category": "新闻/资讯",
+      "tags": [
+        "社交",
+        "海外",
+        "去中心"
+      ],
+      "region": "global",
+      "default_egress": "global",
+      "categories": [
+        {
+          "name": "新闻/资讯",
+          "authority": 0.8
+        },
+        {
+          "name": "社区/问答",
+          "authority": 0.6
+        },
+        {
+          "name": "开发者/开源",
+          "authority": 0.5
+        },
+        {
+          "name": "生活/消费",
+          "authority": 0.3
+        }
+      ]
+    }
+  ],
+  "taxonomy": {
+    "version": 1,
+    "primary_categories": [
+      "AI/大模型",
+      "主机/服务器",
+      "学术/论文",
+      "安全/逆向",
+      "开发者/开源",
+      "数码/硬件",
+      "新闻/资讯",
+      "求职/教育",
+      "生活/消费",
+      "用户脚本",
+      "社区/问答",
+      "视频/短视频",
+      "金融/预测"
+    ],
+    "fields": {
+      "login_mode": "none=无需登录；optional=匿名可搜、登录态可用于浏览器搜索/读取更多内容；required=必须登录",
+      "primary_category": "主分类（= categories 中权威度最高的一项）；旧 category 保留兼容",
+      "tags": "方向标签（可重复、可多选；如 GitHub 既属开源也可打 AI 标签）",
+      "region": "cn=中文社区；global=海外社区",
+      "default_egress": "实测默认出口（cn=直连 / global=梯子）：2026-12-25 逐域名直连+代理探测后固定，用户可在面板改写/恢复默认",
+      "categories": "多类别+领域权威度（0–1）：一个社区可属于多个类别，权威度=它在该领域的可信/专业程度；primary_category = 权威度最高的那个（兼容旧字段）"
+    }
+  }
+}
