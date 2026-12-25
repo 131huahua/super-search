@@ -32,22 +32,48 @@ function encodeMarkdownDestination(url: string): string {
 }
 
 /**
- * 转义链接文字中尚未转义的方括号。
- * 输入：Turndown 处理后的链接文字或兜底 URL；输出：不会提前闭合 `[...]` 的单行文字。
- * 为什么不能直接全局替换：Turndown 已把普通文本里的 `]` 转成 `\]`；
- * 再补一层反斜杠会变成字面 `\\`，让后面的 `]` 反而变成未转义闭合符。
+ * 给尚未被反斜杠转义的指定字符前补反斜杠。
+ * 输入：文本与需要转义的字符集合；输出：转义后的文本。
+ * 为什么要数前面连续反斜杠：Turndown 已把普通文本里的 `]` 和行首 `>` 转义；
+ * 直接全局替换会变成 `\\]`（字面反斜杠 + 未转义闭合符），反而破坏语法。
  */
-function escapeLinkLabel(text: string): string {
+function escapeUnescapedChars(text: string, chars: string): string {
   let out = '';
   for (const ch of text) {
-    if (ch === '[' || ch === ']') {
+    if (chars.includes(ch)) {
       let slashes = 0;
       for (let j = out.length - 1; j >= 0 && out[j] === '\\'; j -= 1) slashes += 1;
       if (slashes % 2 === 0) out += '\\';
     }
     out += ch;
   }
-  return out.replace(/\s+/g, ' ').trim();
+  return out;
+}
+
+/**
+ * 转义链接文字中尚未转义的方括号。
+ * 输入：Turndown 处理后的链接文字或兜底 URL；输出：不会提前闭合 `[...]` 的单行文字。
+ * 尖括号已由 service.escape 在文本节点层转义；这里保留代码跨内的原始字符不改。
+ */
+function escapeLinkLabel(text: string): string {
+  return escapeUnescapedChars(text, '[]').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 判断表格是否带表头行（thead 或首行全是 th）。
+ * 输入：table 节点；输出：true 表示 GFM 插件可以转成表格，false 走安全纯文本兜底。
+ * 为什么需要：turndown-plugin-gfm 对无表头表格调用 keep() 输出原始 outerHTML，
+ * 页面里的 onclick/onerror 等属性会原样进入 Markdown；改为返回已转换的子内容。
+ */
+function hasTableHeading(node: unknown): boolean {
+  const table = node as unknown as {
+    rows?: ArrayLike<{ parentNode?: { nodeName?: string }; cells?: ArrayLike<{ nodeName?: string }> }>;
+  };
+  const firstRow = table.rows?.[0];
+  if (!firstRow) return false;
+  if (firstRow.parentNode?.nodeName?.toUpperCase() === 'THEAD') return true;
+  const cells = firstRow.cells ? Array.from(firstRow.cells) : [];
+  return cells.length > 0 && cells.every((c) => c.nodeName?.toUpperCase() === 'TH');
 }
 
 /**
@@ -74,13 +100,26 @@ export function htmlToMarkdown(html: string, baseUrl: string): string {
   // 噪声节点直接移除，不能只靠 turndown 忽略标签：script/style 里的文本会被当成正文留下来
   service.remove(['script', 'style', 'noscript', 'template', 'head', 'title']);
 
+  // 原始 HTML 防护：文本节点的 < > 统一转义，页面里 &lt;script&gt; 这类文本解出来
+  // 不会在 Markdown 渲染器里变成可执行标签；代码跨/围栏内由 Turndown 自己跳过转义。
+  const baseEscape = service.escape.bind(service);
+  service.escape = (text: string): string => escapeUnescapedChars(baseEscape(text), '<>');
+
+  // 无表头表格不能走插件 keep() 输出 outerHTML（会带页面 onclick/onerror 属性）；
+  // 本规则比插件规则先匹配，返回已转换的单元格内容作为普通文本表格行。
+  service.addRule('safeTableWithoutHeading', {
+    filter: (node) => node.nodeName.toLowerCase() === 'table' && !hasTableHeading(node),
+    replacement: (content) => `\n\n${content.trim()}\n\n`,
+  });
+
   // 自定义链接规则：解析相对地址、限定 http(s)，非法 href 仅保留链接文字
   service.addRule('absoluteHttpLink', {
     filter: (node) => node.nodeName.toLowerCase() === 'a',
     replacement: (content, node) => {
       const href = resolveHttpUrl(node.getAttribute('href'), baseUrl);
       if (!href) return content;
-      const label = content.trim() ? escapeLinkLabel(content) : escapeLinkLabel(href);
+      const fallback = escapeLinkLabel(escapeUnescapedChars(href, '<>'));
+      const label = content.trim() ? escapeLinkLabel(content) : fallback;
       return `[${label}](<${encodeMarkdownDestination(href)}>)`;
     },
   });
@@ -91,10 +130,8 @@ export function htmlToMarkdown(html: string, baseUrl: string): string {
     replacement: (_content, node) => {
       const src = resolveHttpUrl(node.getAttribute('src'), baseUrl);
       if (!src) return '';
-      const alt = (node.getAttribute('alt') ?? '')
-        .replace(/\s+/g, ' ')
-        .replace(/([\[\]])/g, '\\$1')
-        .trim();
+      const rawAlt = (node.getAttribute('alt') ?? '').replace(/\s+/g, ' ');
+      const alt = escapeUnescapedChars(rawAlt.replace(/\\/g, '\\\\'), '[]<>').trim();
       return `![${alt}](<${encodeMarkdownDestination(src)}>)`;
     },
   });

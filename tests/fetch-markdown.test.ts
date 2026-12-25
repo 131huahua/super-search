@@ -126,9 +126,47 @@ describe('htmlToMarkdown（super_fetch markdown 模式）', () => {
     expect(md).not.toContain('模板内容');
   });
 
+  it('页面文本与链接标签里的尖括号/原始 HTML 被转义，代码跨内保持字面文本', () => {
+    const md = htmlToMarkdown(
+      '<p>&lt;script&gt;alert(1)&lt;/script&gt;</p><p>&lt;img src=x onerror=alert(1)&gt;</p>',
+      base,
+    );
+    expect(md).toContain('\\<script\\>alert(1)\\</script\\>');
+    expect(md).toContain('\\<img src=x onerror=alert(1)\\>');
+    expect(md).not.toMatch(/(?<!\\)<script>/);
+    expect(md).not.toMatch(/(?<!\\)<img /);
+
+    const mdLink = htmlToMarkdown(
+      '<p><a href="https://example.com/">&lt;img src=x onerror=alert(1)&gt;</a></p>',
+      base,
+    );
+    expect(mdLink).toContain('\\<img src=x onerror=alert(1)\\>');
+    expect(mdLink).not.toMatch(/(?<!\\)<img /);
+
+    // 代码跨本身就按字面文本渲染，不应在里面塞反斜杠
+    const mdCode = htmlToMarkdown(
+      '<p><a href="https://example.com/"><code>&lt;b&gt;</code></a></p>',
+      base,
+    );
+    expect(mdCode).toContain('`<b>`');
+    expect(mdCode).not.toContain('`\\<b\\>`');
+  });
+
+  it('无表头表格不保留原始 HTML，单元格内容按纯文本表格行输出', () => {
+    const md = htmlToMarkdown(
+      '<table><tbody><tr><td onclick="alert(1)"><img src=x onerror=alert(1)></td><td>值</td></tr></tbody></table>',
+      base,
+    );
+    expect(md).not.toContain('<table');
+    expect(md).not.toContain('onclick');
+    expect(md).not.toContain('onerror');
+    expect(md).toContain('值');
+    expect(md).toContain('|');
+  });
+
   it('HTML 实体与中文正确解码，NBSP 归一为普通空格', () => {
     const md = htmlToMarkdown("<p>Tom &amp; Jerry&nbsp;中文 &lt;ok&gt; &#39;x&#39;</p>", base);
-    expect(md).toBe("Tom & Jerry 中文 <ok> 'x'");
+    expect(md).toBe("Tom & Jerry 中文 \\<ok\\> 'x'");
     expect(md).not.toContain('\u00a0');
   });
 
