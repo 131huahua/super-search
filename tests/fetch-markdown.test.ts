@@ -74,10 +74,10 @@ describe('htmlToMarkdown（super_fetch markdown 模式）', () => {
         '<p><img src="../img/pic.png" alt="示意图"></p>',
       base,
     );
-    expect(md).toContain('[根路径](https://example.com/a/b)');
-    expect(md).toContain('[相对页](https://example.com/docs/sub.html?x=1&y=2)');
-    expect(md).toContain('[协议相对](https://cdn.example.com/x)');
-    expect(md).toContain('![示意图](https://example.com/img/pic.png)');
+    expect(md).toContain('[根路径](<https://example.com/a/b>)');
+    expect(md).toContain('[相对页](<https://example.com/docs/sub.html?x=1&y=2>)');
+    expect(md).toContain('[协议相对](<https://cdn.example.com/x>)');
+    expect(md).toContain('![示意图](<https://example.com/img/pic.png>)');
   });
 
   it('非法协议链接只保留文本，data: 图片丢弃', () => {
@@ -93,6 +93,23 @@ describe('htmlToMarkdown（super_fetch markdown 模式）', () => {
     expect(md).not.toContain('](/');
     expect(md).not.toContain('data:image');
     expect(md).not.toContain('内联图');
+  });
+
+  it('恶意 href 无法闭合链接目标注入第二段 Markdown，标签方括号也被转义', () => {
+    const href = 'https://example.com/)[x](javascript:alert(1))';
+    const mdHref = htmlToMarkdown(`<p><a href="${href}">点我</a></p>`, base);
+    expect(mdHref).not.toContain(')[x](javascript:');
+    expect(mdHref).not.toMatch(/(?<!\\)\]\(\s*<?javascript:/i);
+    expect(mdHref).toContain('[点我](<https://example.com/%29%5Bx%5D%28javascript:alert%281%29%29>)');
+
+    const mdLabel = htmlToMarkdown(
+      '<p><a href="https://example.com/">点](javascript:alert(1))</a></p>',
+      base,
+    );
+    // 链接正文只允许出现一个未转义的 ](，即当前链接自己的目标分隔符
+    expect(mdLabel.match(/(?<!\\)\]\(/g)?.length).toBe(1);
+    expect(mdLabel).not.toMatch(/(?<!\\)\]\(javascript:/i);
+    expect(mdLabel).toContain('[点\\](javascript:alert(1))](<https://example.com/>)');
   });
 
   it('script/style/noscript/template 噪声不进入输出', () => {

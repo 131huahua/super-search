@@ -20,7 +20,7 @@ describe('extractReadable 的 markdown 选项', () => {
     expect(out.title).toBe('测试文章');
     expect(out.text).toMatch(/^#{1,6} 示例标题$/m);
     expect(out.text).toMatch(/^-\s+条目一$/m);
-    expect(out.text).toContain('[指南](https://example.com/docs/guide.html)');
+    expect(out.text).toContain('[指南](<https://example.com/docs/guide.html>)');
     expect(out.links.some((l) => l.href === 'https://example.com/docs/guide.html')).toBe(true);
   });
 
