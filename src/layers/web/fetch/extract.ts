@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { parseHTML } from 'linkedom';
+import { htmlToMarkdown } from './markdown.js';
 import type { FetchedLink } from '../providers/types.js';
 
 export interface Extracted {
@@ -7,6 +8,11 @@ export interface Extracted {
   text: string;
   links: FetchedLink[];
   via: string;
+}
+
+export interface ExtractOptions {
+  /** true 时把 Readability 正文 HTML 转成真 Markdown；默认 false 保持纯文本 */
+  markdown?: boolean;
 }
 
 /**
@@ -96,7 +102,7 @@ function effectiveBase(document: unknown, fallback: string): string {
   }
 }
 
-export function extractReadable(html: string, url: string): Extracted {
+export function extractReadable(html: string, url: string, opts: ExtractOptions = {}): Extracted {
   const { document } = parseHTML(html);
   // 噪声节点必须在取正文之前删掉：body.textContent 会把内联 <script> 的整段 bundle
   // 源码当成正文，SPA 壳页面尤其明显
@@ -106,7 +112,9 @@ export function extractReadable(html: string, url: string): Extracted {
     for (let i = 0; i < noisy.length; i += 1) noisy[i]?.remove();
   }
 
-  const links = collectLinks(document, effectiveBase(document, url));
+  // 先算一次有效基准（尊重 <base href>）：links 与 Markdown 相对地址都按它解析
+  const base = effectiveBase(document, url);
+  const links = collectLinks(document, base);
   const docTitle = (document as unknown as { title?: string }).title;
   // Readability 会就地改写 document（删节点、拆 br）；先留一份兜底正文，
   // 否则「抽不出正文但 body 可用」的页面拿到的是被裁剪过的残片
@@ -128,9 +136,12 @@ export function extractReadable(html: string, url: string): Extracted {
     );
     const article = reader.parse();
     if (article) {
-      // content 是带段落标签的 HTML，转文本时保留换行；textContent 会把所有段落连成一行
+      // content 是带段落标签的 HTML；markdown 模式转成真 Markdown，
+      // 其余模式保持原来的换行纯文本
       const text = article.content
-        ? htmlToText(article.content)
+        ? opts.markdown
+          ? htmlToMarkdown(article.content, base)
+          : htmlToText(article.content)
         : (article.textContent ?? '').trim();
       if (text.length > 0) {
         return {

@@ -20,4 +20,14 @@ No source code from the projects listed below is vendored into this repository.
    replaced by the in-house FreeSearch implementation under
    src/layers/web/freesearch/. No code is copied.
 
+3. turndown
+   https://github.com/mixmark-io/turndown
+   License: MIT
+   Used as a runtime dependency for HTML-to-Markdown conversion.
+
+4. turndown-plugin-gfm
+   https://github.com/mixmark-io/turndown-plugin-gfm
+   License: MIT
+   Used as a runtime dependency for GFM tables, strikethrough and task lists.
+
 Search engine names and trademarks belong to their respective owners.

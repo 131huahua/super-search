@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Changed（2026-12-26 网页抓取 Markdown 化）
+
+- `super_fetch` 的 `mode=markdown` 从纯文本升级为真 Markdown：新增 `src/layers/web/fetch/markdown.ts`，用 `turndown` + `turndown-plugin-gfm` 将 Readability 正文转成标题/列表/链接/图片/围栏代码/GFM 表格；相对链接与图片按页面 `<base>` 或最终 URL 绝对化，非法协议链接只留文字，`data:` 图片丢弃，噪声标签移除。
+- `extractReadable` 新增 `{ markdown?: boolean }` 选项，`fetchPage` 仅对 `mode=markdown` 开启；`text`/`links`/plain-text/Jina 回退/SSRF/重定向等逻辑不变，`via` 与输出结构不变。新增 `tests/fetch-markdown.test.ts`（11 项）与 `tests/fetch-extract.test.ts`（3 项）；工具描述与 README 同步。
 ### Added（2026-12-25 生活服务 KEY 设置）
 
 - 生活服务矩阵新增 KEY 列：taxi 填滴滴 key（providers.life-taxi.key → DIDI_MCP_KEY），nearby 填高德 key（providers.life-amap.key → SUPER_LIFE_AMAP_KEY，location/route 共用）；train 无需 key；留空沿用 HKCU/环境变量。后端 lifeKeyEnvFromConfig/lifeRunOptionsFromConfig/lifeKeyConfigured，/api/status life 行新增 key_provider/hasKey；测试 356 passed。

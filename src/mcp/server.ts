@@ -882,17 +882,17 @@ export function createMcpServer(app: App): McpServer {
   server.registerTool(
     'super_fetch',
     {
-      title: 'Fetch page text',
+      title: 'Fetch page as Markdown',
       description:
-        '抓取网页正文：Readability 抽取，抽取过短时回退 Jina Reader，内置 SSRF 防护。' +
-        ' / Fetch a page as text via Readability, falling back to Jina Reader. Includes SSRF protection.',
+        '抓取网页正文并转成真 Markdown（保留标题、列表、链接、代码、表格），抽取过短时回退 Jina Reader，内置 SSRF 防护。' +
+        ' / Fetch a page as real Markdown via Readability (headings, lists, links, code, tables), falling back to Jina Reader. Includes SSRF protection.',
       inputSchema: {
         url: z.string().describe('要抓取的 URL / URL to fetch'),
         mode: z
           .enum(['markdown', 'text', 'links'])
           .default('markdown')
           .describe(
-            'markdown 保留段落，text 压成单段，links 只返回链接 / markdown keeps paragraphs, text flattens, links returns only links',
+            'markdown 输出真 Markdown（标题/列表/链接/代码/表格），text 压成单段纯文本，links 只返回链接 / markdown outputs real Markdown (headings, lists, links, code, tables), text flattens to one paragraph, links returns only links',
           ),
         max_chars: z
           .number()

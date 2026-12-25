@@ -71,7 +71,7 @@ Claude Code / Claude Desktop / Cursor 等客户端都按上面任一方式接。
 | 工具 | 作用 |
 |---|---|
 | `super_search` | 多引擎检索 + 融合。参数：`query, lang?, providers?, max_results, freshness?, time_range?, include_domains?, exclude_domains?`。`time_range` 支持 `day/week/month/year`、`12h/3d/2w/6mo/1y` 或 `2026-07-01`（含当天之后），给了它就覆盖 `freshness` |
-| `super_fetch` | 抓正文。Readability 抽取，过短自动回退 Jina Reader。参数：`url, mode=markdown\|text\|links, max_chars` |
+| `super_fetch` | 抓正文。Readability 抽取并转换成真 Markdown（标题/列表/链接/代码块/GFM 表格），过短自动回退 Jina Reader；`mode=markdown` 输出 Markdown，`mode=text` 压成单段纯文本，`mode=links` 只返回链接。参数：`url, mode=markdown\|text\|links, max_chars` |
 | `super_status` | 双出口可达性、各引擎档位与出口、额度余量、冷却原因、今日花费。`verbose=true` 看明细 |
 | `super_sources` | 统一源目录：Web 搜索引擎 + 社区/社交/视频平台，列出 kind、tier（first 默认池 / optional / experimental）、capabilities、每动作有序工具链、认证方式、是否需登录、是否启用。参数：`kind?, only_enabled?`。直接读 `community-search/platforms.json`，新加平台自动出现在这里 |
 | `super_community_search` | 社区/社交/视频/开发/资讯搜索（55 个平台）：默认池为 first 级 19 个社区（酷安/小红书/Linux.do/NodeSeek/恩山/吾爱/远景/卡饭/油猴中文网/V2EX/Greasy Fork/OpenUserJS/ScriptCat/HN/Lobsters/Stack Overflow/Level1Techs/Reddit/XDA）；可选/实验性平台（知乎/微博/抖音/B站/X/掘金/贴吧/豆瓣/虎扑/什么值得买/少数派/雪球/牛客/CSDN/博客园/思否/开源中国/FreeBuf/先知/36氪/IT之家/公众号/头条/快手/YouTube/TikTok/GitHub/arXiv/Polymarket/DEV/Bluesky 等）需用 `platforms` 点名。按每平台「每动作有序工具链」执行：site: 搜索或平台 API（掘金/GitHub/arXiv/Polymarket…）→web_fetch→ego lite 浏览器兜底。参数：`query, platforms?, limit?, read_top?, live?, login?(no/yes), search_method?(auto/direct/browser)` |

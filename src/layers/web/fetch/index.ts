@@ -322,7 +322,7 @@ export async function fetchPage(rawUrl: string, opts: FetchOptions): Promise<Fet
     return { url: finalUrl, text: truncate(shaped, opts.maxChars), via: 'plain-text' };
   }
 
-  const extracted = extractReadable(raw, finalUrl);
+  const extracted = extractReadable(raw, finalUrl, { markdown: opts.mode === 'markdown' });
 
   // links 模式只需要链接；Jina 分支产出的仍是同一份 links，纯属白跑一趟
   if (opts.mode !== 'links' && extracted.text.length < 200) {
