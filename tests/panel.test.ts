@@ -774,19 +774,54 @@ describe('面板渲染', () => {
   });
 
   it('撞闸时横幅给出可读原因，而不是只显示初始的 hidden', async () => {
-    const prev = { exhausted: STATUS.budgetExhausted, month: STATUS.spentMonth };
-    STATUS.budgetExhausted = true;
-    STATUS.spentMonth = 5;
-    try {
-      const { document } = bootPage();
-      await settle();
-      const banner = document.querySelector('#budget-banner');
-      expect(banner?.hasAttribute('hidden')).toBe(false);
-      expect(banner?.textContent || '').toContain('达到月限额');
-    } finally {
-      STATUS.budgetExhausted = prev.exhausted;
-      STATUS.spentMonth = prev.month;
-    }
+    // 用副本构造撞闸快照，别改模块级 STATUS 单例，避免用例之间互相污染
+    const exhausted = JSON.parse(JSON.stringify(STATUS)) as typeof STATUS;
+    exhausted.budgetExhausted = true;
+    exhausted.spentMonth = 5;
+    const { document } = bootPage({ '/api/status': exhausted });
+    await settle();
+    const banner = document.querySelector('#budget-banner');
+    expect(banner?.hasAttribute('hidden')).toBe(false);
+    expect(banner?.textContent || '').toContain('达到月限额');
+  });
+
+  it('权重留空时拒绝保存并提示，而不是静默按 0 提交', async () => {
+    const { document, requests } = bootPage({ '/api/config': { ok: true, path: 'x', normalized: [] } });
+    await settle();
+    const rank = document.querySelector('#w-rank') as unknown as { value: string };
+    rank.value = '';
+    (document.querySelector('#prefs-save') as unknown as { click(): void }).click();
+    await settle();
+    expect(requests.find((r) => r.path === '/api/config')).toBeFalsy();
+    expect(document.querySelector('#prefs-save-state')?.textContent).toContain('权重不能留空');
+  });
+
+  it('状态快照缺 network/policy 字段时仍渲染矩阵、总览与接入，表单不显示 undefined', async () => {
+    const partial = JSON.parse(JSON.stringify(STATUS)) as Record<string, unknown>;
+    delete partial.network;
+    delete partial.policy;
+    delete partial.networkMode;
+    const { document } = bootPage({ '/api/status': partial });
+    await settle();
+    expect(document.querySelector('#matrix tbody')?.textContent).toContain('exa');
+    expect(document.querySelector('#access-blocks')?.textContent).toContain('super-search');
+    expect(document.querySelector('#overview-health')?.textContent).toContain('启用');
+    expect((document.querySelector('#monthly-cny') as unknown as { value: string }).value).toBe('');
+    expect((document.querySelector('#total-cny') as unknown as { value: string }).value).toBe('');
+  });
+
+  it('生活服务禁用行的复选框只设 property，不留 checked 属性', async () => {
+    const lifeStatus = JSON.parse(JSON.stringify(STATUS)) as typeof STATUS;
+    lifeStatus.life[0]!.enabled = false;
+    const { document } = bootPage({ '/api/status': lifeStatus });
+    await settle();
+    const boxes = [...document.querySelectorAll('#life-matrix tbody input[type="checkbox"]')] as unknown as Array<{
+      checked: boolean;
+      hasAttribute(name: string): boolean;
+    }>;
+    expect(boxes[0]!.checked).toBe(false);
+    expect(boxes[1]!.checked).toBe(true);
+    expect(boxes.every((b) => !b.hasAttribute('checked'))).toBe(true);
   });
 });
 
@@ -839,6 +874,20 @@ describe('设置页与中英文切换', () => {
     await settle();
     expect(document.body.textContent).toContain('排序权重');
     expect(document.body.textContent).not.toContain('Ranking weights');
+  });
+
+  it('英文模式下动态 aria-label 里的中文平台名也会一起翻译', async () => {
+    const { document, window } = bootPage({ '/api/sources': SOURCES });
+    await settle();
+    (window as unknown as { PanelI18n: { setLang(lang: string): void } }).PanelI18n.setLang('en');
+    await settle();
+    const lifeToggle = document.querySelector('#life-matrix tbody input[type="checkbox"]');
+    expect(lifeToggle?.getAttribute('aria-label')).toBe('Enable 12306 train tickets');
+    const communitySelect = document.querySelector('#community-matrix select.inline-select');
+    expect(communitySelect?.getAttribute('aria-label')).toBe('xiaohongshu primary category');
+    const lifeText = document.querySelector('#life-matrix tbody')?.textContent || '';
+    expect(lifeText).toContain('12306 train tickets');
+    expect(lifeText).not.toContain('12306 火车票');
   });
 
   it('社区页不再显示全网热榜区块（界面撤掉，后端工具保留）', async () => {

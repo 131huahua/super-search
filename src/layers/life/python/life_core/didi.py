@@ -33,12 +33,31 @@ ALLOWED = {
     "maps_direction_bicycling",
 }
 
+# 显式关代理：与 amap.http_json 同一做法。本机默认走 Clash，滴滴托管端点在国内，
+# 套代理出口容易 20 秒超时，症状恰好是「明明配了 key 却一直失败」。
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _url_has_query_key(url: str) -> bool:
+    """判断 URL 查询串里是否已有非空的 key 参数。
+
+    输入：完整 URL；输出布尔。
+    为什么解析 query 而不是用 `"key=" in url`：`?monkey=1`、`?apikey=x` 都包含子串
+    `key=`，子串判断会误以为 URL 已带 key 而不再附加 DIDI_MCP_KEY。
+    """
+    try:
+        query = urllib.parse.urlsplit(url).query
+    except ValueError:
+        return False
+    return any(urllib.parse.parse_qs(query, keep_blank_values=True).get("key") or [])
+
 
 def _endpoint() -> str:
     """拼端点。输入无；输出 URL。为什么在运行时拼：key 不能落到磁盘上。"""
-    url = os.environ.get("DIDI_MCP_URL", DEFAULT_BASE)
+    # strip：用户把 DIDI_MCP_URL 带尾随空白时，直接拼接会粘出非法 URL；空值回退默认端点。
+    url = (os.environ.get("DIDI_MCP_URL") or DEFAULT_BASE).strip() or DEFAULT_BASE
     key = creds.get("DIDI_MCP_KEY")
-    if key and "key=" not in url:
+    if key and not _url_has_query_key(url):
         # key 必须百分号编码：里面出现 + & = 时，+ 会被解成空格、& 会注入伪参数，
         # 症状是「明明配了 key 却鉴权失败」
         url += ("&" if "?" in url else "?") + "key=" + urllib.parse.quote(key, safe="")
@@ -47,7 +66,7 @@ def _endpoint() -> str:
 
 def available() -> bool:
     """是否配置了 key。输入无；输出布尔。"""
-    return bool(creds.has("DIDI_MCP_KEY") or "key=" in os.environ.get("DIDI_MCP_URL", ""))
+    return bool(creds.has("DIDI_MCP_KEY") or _url_has_query_key(os.environ.get("DIDI_MCP_URL", "")))
 
 
 def _post(payload: dict, session_id: str | None = None) -> tuple[dict | None, str | None, str]:
@@ -69,7 +88,7 @@ def _post(payload: dict, session_id: str | None = None) -> tuple[dict | None, st
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with _OPENER.open(req, timeout=20) as resp:
             sid = resp.headers.get("Mcp-Session-Id") or session_id
             body = resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
@@ -77,6 +96,12 @@ def _post(payload: dict, session_id: str | None = None) -> tuple[dict | None, st
         return None, session_id, f"HTTP {e.code}: {detail}"
     except Exception as e:
         return None, session_id, f"请求失败：{e}"
+
+    # 通知（无 id，如 notifications/initialized）协议上没有响应体，不要去 SSE/JSON 里
+    # 猜一条当结果——否则服务端推来的通知对象会被调用方误当成调用结果。
+    want_id = payload.get("id")
+    if want_id is None:
+        return None, sid, ""
 
     text = body.strip()
     if text.startswith("{"):
@@ -87,7 +112,6 @@ def _post(payload: dict, session_id: str | None = None) -> tuple[dict | None, st
 
     # SSE：服务端可能先推 progress 通知再推结果，必须认 id 匹配的那条；
     # 拿第一条 data: 会把「进度」当成「结果」，表现为调用成功但 data 是空的。
-    want_id = payload.get("id")
     fallback = None
     for line in text.splitlines():
         if not line.startswith("data:"):
@@ -203,6 +227,12 @@ def estimate(from_lng: float, from_lat: float, to_lng: float, to_lat: float,
 
 
 def _price_number(text) -> float | None:
-    """从「约 73 元」里取数。输入价格文本；输出数字或 None。"""
-    m = re.search(r"(\d+(?:\.\d+)?)", str(text or ""))
+    """从价格文本里取金额。输入价格文本；输出数字或 None。
+
+    为什么优先找「元」前面的数字：priceText 可能同时写距离与金额
+    （如「约 1.2 公里，约 25 元」），只取第一个数字会把距离当价格；
+    没有「元」时（如「¥25-30」）退回第一个数字（区间取下限）。
+    """
+    s = str(text or "")
+    m = re.search(r"(\d+(?:\.\d+)?)\s*元", s) or re.search(r"(\d+(?:\.\d+)?)", s)
     return float(m.group(1)) if m else None

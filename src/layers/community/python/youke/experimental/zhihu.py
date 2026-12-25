@@ -81,6 +81,16 @@ HOT_LISTS = API_ZHIHU + "/topstory/hot-lists/total"
 ZSE_93 = "101_3_3.0"
 
 
+def _as_dict(value: Any) -> Dict[str, Any]:
+    """把 JSON 里可能为 null/非对象的字段归一成 dict。
+
+    输入：任意字段值；输出：原值（若是 dict）或空 dict。
+    为什么要它：接口偶尔把 target/titleArea 之类对象字段下发成 null，
+    直接 .get 会整条热榜抛 AttributeError，一个坏条目拖垮整页。
+    """
+    return value if isinstance(value, dict) else {}
+
+
 def sign_x_zse_96(path_with_query: str, d_c0: str = "", zse_93: str = ZSE_93) -> Dict[str, str]:
     """生成 x-zse-93 / x-zse-96 头（2022 版纯 md5 算法，保留作对照实验）。
 
@@ -157,7 +167,9 @@ class ZhihuAdapter(BaseAdapter):
         """
         self.bootstrap()
         if self.cookie:
-            self.http.update_headers({"Cookie": self.cookie})
+            # 按域写入 cookie jar；不要用 update_headers 改全局 Cookie 头，
+            # 共享 HttpClient 时会把知乎票据发给其它平台。
+            self.http.set_cookie_string(self.cookie, domain=".zhihu.com")
         offset = max(0, (page - 1)) * limit
         params: Dict[str, Any] = {
             "t": "general",
@@ -224,25 +236,28 @@ class ZhihuAdapter(BaseAdapter):
         j = self.http.get_json(HOT_LISTS, params={"limit": limit})
         out: List[Item] = []
         for i, d in enumerate((j.get("data") or [])[:limit], 1):
-            target = d.get("target") or {}
-            title = target.get("title") or target.get("titleArea", {}).get("text") or ""
+            if not isinstance(d, dict):
+                continue
+            target = _as_dict(d.get("target"))
+            title = target.get("title") or _as_dict(target.get("titleArea")).get("text") or ""
             qid = (d.get("card_id") or "").lstrip("Q_")
             url = target.get("url") or (
                 "%s/question/%s" % (ZHIHU, qid) if qid.isdigit() else ""
             )
             url = url.replace("api.zhihu.com/questions", "www.zhihu.com/question")
+            metrics = _as_dict(target.get("metricsArea")).get("text")
             out.append(
                 Item(
                     title=title,
-                    subtitle="热度 %s" % ((d.get("detail_text") or target.get("metricsArea", {}).get("text") or "")),
+                    subtitle="热度 %s" % ((d.get("detail_text") or metrics or "")),
                     url=url,
-                    image=((target.get("imageArea") or {}).get("image") or ""),
+                    image=(_as_dict(target.get("imageArea")).get("image") or ""),
                     author="",
                     extra={
                         "rank": i,
                         "card_id": d.get("card_id"),
                         "card_type": d.get("type"),
-                        "excerpt": (target.get("excerptArea") or {}).get("text"),
+                        "excerpt": _as_dict(target.get("excerptArea")).get("text"),
                     },
                     raw=d,
                 )
@@ -275,7 +290,7 @@ class ZhihuAdapter(BaseAdapter):
         """
         self.bootstrap()
         if self.cookie:
-            self.http.update_headers({"Cookie": self.cookie})
+            self.http.set_cookie_string(self.cookie, domain=".zhihu.com")
         resp = self.http.get(
             "%s/api/v4/questions/%s" % (ZHIHU, id_),
             params={"include": "data[*].content"},
@@ -300,12 +315,17 @@ class ZhihuAdapter(BaseAdapter):
             if not isinstance(obj, dict):
                 continue
             otype = obj.get("type") or ""
-            title = obj.get("title") or obj.get("question", {}).get("name") or ""
+            question = _as_dict(obj.get("question"))
+            title = obj.get("title") or question.get("name") or ""
             excerpt = obj.get("excerpt") or obj.get("content") or ""
             aid = obj.get("id") or ""
             if otype == "answer":
-                qid = (obj.get("question") or {}).get("id")
-                url = "%s/question/%s/answer/%s" % (ZHIHU, qid, aid)
+                qid = question.get("id")
+                # question 字段缺失/为 null 时不能拼出 /question/None/answer/xxx
+                url = (
+                    "%s/question/%s/answer/%s" % (ZHIHU, qid, aid)
+                    if qid is not None else ""
+                )
             elif otype == "article":
                 url = "https://zhuanlan.zhihu.com/p/%s" % aid
             else:

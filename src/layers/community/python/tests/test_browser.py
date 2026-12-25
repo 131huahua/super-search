@@ -2,6 +2,7 @@
 """ego lite 浏览器模块测试（不真的开浏览器，用 monkeypatch 替换 run_ego_script）。"""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +41,28 @@ def test_ego_argv_missing_raises(monkeypatch):
     with pytest.raises(BrowserError) as excinfo:
         ego_argv()
     assert "找不到 ego-browser" in str(excinfo.value)
+
+
+def test_generic_cli_path_walks_up_ancestors(monkeypatch):
+    """通用浏览器 CLI 路径逐级向上查找，不依赖固定 parents[5] 层数。"""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        cli = root / "dist" / "layers" / "browser" / "cli.js"
+        cli.parent.mkdir(parents=True)
+        cli.write_text("// cli", encoding="utf-8")
+        nested = root / "deep" / "nested" / "community_search" / "browser.py"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("", encoding="utf-8")
+        monkeypatch.delenv("SUPER_SEARCH_BROWSER_CLI", raising=False)
+        monkeypatch.setattr(browser, "__file__", str(nested))
+        assert browser._generic_cli_path() == cli
+
+        custom = root / "custom-cli.js"
+        custom.write_text("// custom", encoding="utf-8")
+        monkeypatch.setenv("SUPER_SEARCH_BROWSER_CLI", str(custom))
+        assert browser._generic_cli_path() == custom
 
 
 def test_browser_read_ok_payload(monkeypatch):

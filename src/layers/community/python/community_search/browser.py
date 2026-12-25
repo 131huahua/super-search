@@ -174,14 +174,20 @@ def _ego_available() -> bool:
 
 
 def _generic_cli_path() -> Path | None:
-    """定位通用浏览器驱动 CLI（dist/layers/browser/cli.js）。输入无；输出 Path 或 None。"""
+    """定位通用浏览器驱动 CLI（dist/layers/browser/cli.js）。输入无；输出 Path 或 None。
+
+    为什么不写死 parents[5]：源码目录、打包 dist 或未来扁平布局的层级可能不同；
+    从当前文件逐级向上找 dist/layers/browser/cli.js，环境变量优先。
+    """
     env_cli = os.environ.get("SUPER_SEARCH_BROWSER_CLI", "").strip()
     if env_cli and Path(env_cli).exists():
         return Path(env_cli)
-    # browser.py 在 src/layers/community/python/community_search/ 或 dist 同结构下，往上 5 层是 super-search 根
-    root = Path(__file__).resolve().parents[5] if len(Path(__file__).resolve().parents) > 5 else None
-    if root is not None:
-        candidate = root / "dist" / "layers" / "browser" / "cli.js"
+    try:
+        resolved = Path(__file__).resolve()
+    except OSError:
+        return None
+    for parent in resolved.parents:
+        candidate = parent / "dist" / "layers" / "browser" / "cli.js"
         if candidate.exists():
             return candidate
     return None

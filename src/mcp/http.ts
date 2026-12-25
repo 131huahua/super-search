@@ -329,9 +329,16 @@ export function startHttpServer(app: App): Promise<http.Server> {
         }
         if (
           body.freshness !== undefined &&
-          !['day', 'week', 'month', 'year'].includes(String(body.freshness))
+          (typeof body.freshness !== 'string' ||
+            !['day', 'week', 'month', 'year'].includes(body.freshness))
         ) {
           sendJson(res, 400, { error: 'freshness 只能是 day / week / month / year' });
+          return;
+        }
+        // time_range 必须是字符串：parseTimeRange 内部会 String() 转换，
+        // 不先挡住的话 ["1d"] 这类数组会被静默当成合法窗口
+        if (body.time_range !== undefined && typeof body.time_range !== 'string') {
+          sendJson(res, 400, { error: 'time_range 必须是字符串' });
           return;
         }
         // time_range 与 MCP 工具共用同一个解析器：两条入口的时间语义必须一致，

@@ -27,6 +27,7 @@ from typing import Any, Dict, List
 from .core import (
     TIER_EXPERIMENTAL,
     AuthRequired,
+    BaseAdapter,
     EndpointMissing,
     HttpError,
     NotSupported,
@@ -96,14 +97,17 @@ def _open(args):
     proxy = getattr(args, "proxy", None) or os.environ.get(ENV_PROXY, "")
     delay = getattr(args, "delay", 0.0) or _env_float(ENV_DELAY)
     timeout = getattr(args, "timeout", 0.0) or _env_float(ENV_TIMEOUT, 20.0)
-    if proxy or delay or timeout != 20.0:
+    retries = getattr(args, "retries", 2)
+    # retries 也要纳入判断：只传 --retries 时若不构造 HttpClient，
+    # BaseAdapter 会自建默认 retries=2 的实例，--retries 设置被静默丢弃。
+    if proxy or delay or timeout != 20.0 or retries != 2:
         from .core import HttpClient
 
         opts["http"] = HttpClient(
             proxy=proxy or None,
             delay=delay,
             timeout=timeout or 20.0,
-            retries=getattr(args, "retries", 2),
+            retries=retries,
         )
     # 名字可能在实验区还没 import，先试一次
     if not has(args.platform):
@@ -292,6 +296,10 @@ def cmd_capabilities(args) -> int:
         attr = getattr(cls, name)
         if not callable(attr):
             continue
+        # 基类默认实现（如未覆盖的 detail/suggest 抛 NotSupported）不是适配器
+        # 真正提供的能力，不列出来，避免 capabilities 误导使用者。
+        if hasattr(BaseAdapter, name) and attr is getattr(BaseAdapter, name):
+            continue
         try:
             sig = str(inspect.signature(attr))
         except (TypeError, ValueError):
@@ -455,6 +463,8 @@ _HINTS = [
      "该平台不提供这个能力，按异常里的 hint 换条路"),
     (HttpError, EXIT_NETWORK,
      "网络层失败：检查网络或 --proxy 换出口"),
+    (ValueError, EXIT_USAGE,
+     "参数不对：检查子命令参数（如 --type 是否在该平台允许范围内）"),
 ]
 
 

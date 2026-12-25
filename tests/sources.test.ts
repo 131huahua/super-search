@@ -213,6 +213,37 @@ describe('buildSourceCatalog 统一源目录', () => {
     expect(catalog.warnings.some((w) => w.includes('源 id 重复：exa'))).toBe(true);
   });
 
+  it('web 引擎的 default_enabled 跟引擎声明的 defaultEnabled 走，不写死 true', () => {
+    // FreeSearch 单引擎档 defaultEnabled=false（默认关闭、须点名才参战），
+    // 不能在源目录里被标成「默认池」并计入 summary.default_enabled
+    const app = {
+      providers: () => [
+        {
+          enabled: false,
+          provider: {
+            id: 'freesearch-global-startpage',
+            label: 'startpage (global)',
+            requiresKey: false,
+            egress: 'global',
+            defaultEnabled: false,
+          },
+        },
+        {
+          enabled: true,
+          provider: { id: 'exa', label: 'Exa', requiresKey: true, egress: 'global' },
+        },
+      ],
+    } as unknown as App;
+    const catalog = buildSourceCatalog(app, {
+      community: { platforms: [], warnings: [] },
+    });
+    const byId = Object.fromEntries(catalog.sources.map((s) => [s.id, s]));
+    expect(byId['freesearch-global-startpage']?.default_enabled).toBe(false);
+    expect(byId.exa?.default_enabled).toBe(true);
+    // 1 个默认 web + 8 个 life；关闭的单引擎档不再误计
+    expect(catalog.summary.default_enabled).toBe(9);
+  });
+
   it('community.overrides 覆盖社区平台的主分类/地区/默认出口', () => {
     const app = {
       ...fakeApp(),

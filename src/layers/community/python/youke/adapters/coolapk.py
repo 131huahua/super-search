@@ -364,6 +364,9 @@ class CoolApkAdapter(BaseAdapter):
                 platform=self.name,
             )
 
+        # 只把真正报过总数的池加起来：全是 0 时也要保留 0，不能再用 `or None`
+        # 把「服务端明确报 0」归一成「没提供总数」。
+        totals = [p.get("total") for p in pools.values() if p.get("total") is not None]
         merged.sort(key=lambda it: _relevance(it, keyword), reverse=True)
         out = dict(raw or {})
         out["type"] = AUTO_TYPE
@@ -382,7 +385,7 @@ class CoolApkAdapter(BaseAdapter):
             # total 无条件把两池相加，不做「本页丢没丢」的加减 —— 否则同一个词
             # 第 1 页给 13、第 2 页给 28，纯属自找困惑。它是「服务端匹配到多少条」
             # 的参考值，跟筛掉多少噪音无关。
-            total=sum(p.get("total") or 0 for p in pools.values()) or None,
+            total=sum(totals) if totals else None,
             raw=out,
         )
 

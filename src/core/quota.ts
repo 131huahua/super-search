@@ -467,7 +467,9 @@ export class QuotaLedger {
           ? units
           : 0,
       oneTime: quota?.kind === 'one-time' ? units : 0,
-      calls: 1,
+      // 日/月调用次数与 totalCalls 都按 units 记，不能日次数恒加 1：
+      // 否则 units>1 的调用会让 limitDaily 少算（与 limitMonthly 口径分裂）
+      calls: units,
       monthCalls: units,
       totalCalls: units,
       dayCost: cost,

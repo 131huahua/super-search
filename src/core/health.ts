@@ -73,8 +73,10 @@ export function parseResetFromText(message: string): number | undefined {
     /reset[s]?\s+in\s+(\d{1,4})\s*(second|sec|minute|min|hour|hr|day)s?/i.exec(text);
   if (inMatch) return clampExplicit(Number(inMatch[1]) * unitScale(inMatch[2] ?? 's'));
 
+  // 时间戳可能带 Z / 时区偏移（上游常见 2026-11-15T00:00:00+08:00）；
+  // 不把偏移吃进捕获组的话，Date.parse 会按本地时区解释，非 +08 机器上整体偏几小时
   const atMatch =
-    /reset[s]?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2}[T ][\d:]{5,8}(?:\.\d+)?Z?)/i.exec(text);
+    /reset[s]?\s+(?:at|on)\s+(\d{4}-\d{2}-\d{2}[T ][\d:]{5,8}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/i.exec(text);
   if (atMatch) {
     const stamp = Date.parse(atMatch[1]!.replace(' ', 'T'));
     if (Number.isFinite(stamp)) return clampExplicit(stamp - Date.now());
@@ -256,12 +258,23 @@ export class HealthRegistry {
     // auth 是「这个 key 现在就是不能用」的强结论，别被一个荒谬的 Retry-After 拖成一整天
     const bounded = kind === 'auth' ? Math.min(cooldown, MAX_COOLDOWN_MS) : Math.min(cooldown, MAX_EXPLICIT_RESET_MS);
     const at = this.now();
-    this.entries.set(target, {
-      until: at + bounded,
-      cls: kind,
-      reason: kind,
-      at,
-    });
+    const until = at + bounded;
+    const existing = this.entries.get(target);
+    // 冷却单调不减：同一目标上一条还没到期且更长时（如 1h auth 冷却期间
+    // 并发的 429 只给 60s）不能被一次更轻的失败把期限「洗白」缩短
+    const keepExisting = existing !== undefined && existing.until > at && existing.until > until;
+    this.entries.set(
+      target,
+      keepExisting
+        ? // 保留更长的期限/类别，但刷新 at：这是一次新的失败，不能被更早的 cleared 墓碑压掉
+          { ...existing, at }
+        : {
+            until,
+            cls: kind,
+            reason: kind,
+            at,
+          },
+    );
     // 上游错误体可能原样回显 key；lastError 会出现在 /api/status 与 super_status 里
     this.lastError.set(target, { kind, message: redactSecrets(message), at });
     this.persist();
@@ -451,12 +464,22 @@ export class HealthRegistry {
 
         // 临时文件名带 pid：两个进程用同一个 .tmp 时，rename 的一瞬间会互相截断
         const tmp = `${statePath}.${process.pid}.tmp`;
-        writeFileSync(
-          tmp,
-          JSON.stringify({ version: 1, entries, cleared } satisfies PersistedFile),
-          'utf8',
-        );
-        renameSync(tmp, statePath);
+        try {
+          writeFileSync(
+            tmp,
+            JSON.stringify({ version: 1, entries, cleared } satisfies PersistedFile),
+            'utf8',
+          );
+          renameSync(tmp, statePath);
+        } catch (err) {
+          // 写失败（磁盘满/Windows 占用）时把本轮临时文件清掉，不让带 pid 的 .tmp 无界残留
+          try {
+            rmSync(tmp, { force: true });
+          } catch {
+            // 临时文件可能还没创建出来，或删不掉
+          }
+          throw err;
+        }
         this.lastLoadMtime = mtimeOf(statePath);
         // 写成功之后才清墓碑：写失败时下一次仍要压住这些条目
         this.removed.clear();

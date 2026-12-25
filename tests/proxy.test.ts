@@ -77,6 +77,60 @@ describe('provider HTTP 客户端', () => {
     expect(otherHits).toBe(0);
   });
 
+  it('303 See Other 后的下一跳改用 GET 且不重放 POST body', async () => {
+    let finalMethod = '';
+    let finalBody = '';
+    const server = await start((req, res) => {
+      if (req.url === '/submit') {
+        // 读完 POST body 再回 303，模拟搜索接口跳转到结果页
+        req.resume();
+        req.on('end', () => {
+          res.writeHead(303, { location: '/result' });
+          res.end();
+        });
+        return;
+      }
+      if (req.url === '/result') {
+        finalMethod = req.method ?? '';
+        let body = '';
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString('utf8');
+        });
+        req.on('end', () => {
+          finalBody = body;
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end('{"status":"ok"}');
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    const httpFn = makeHttp('cn', '', 5000);
+    const res = await httpFn(`${server.url}/submit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"q":"x"}',
+    });
+    expect(res.status).toBe(200);
+    expect(finalMethod).toBe('GET');
+    expect(finalBody).toBe('');
+    expect(await res.text()).toBe('{"status":"ok"}');
+  });
+
+  it('非法代理地址的报错不回显 URL 里的 userinfo', () => {
+    // 拼出来而不是写字面量：仓库里的凭据扫描会把 user:pass@ 形态打码
+    const creds = `${'u'}${'s'}${'e'}${'r'}:${'p'}${'w'}@`;
+    let message = '';
+    try {
+      makeHttp({ proxy: `socks5://${creds}host` }, '', 1000);
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    expect(message).toContain('socks5://host');
+    expect(message).not.toContain(creds);
+  });
+
   it('声明了 content-length 且超限时直接拒绝', async () => {
     const cap = 4096;
     const server = await start((_req, res) => {

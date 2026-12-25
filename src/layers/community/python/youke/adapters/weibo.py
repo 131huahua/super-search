@@ -51,6 +51,9 @@ SEARCH_API = WEIBO_HOME + "/ajax/statuses/search"
 GENVISITOR = "https://passport.weibo.com/visitor/genvisitor"
 VISITOR = "https://passport.weibo.com/visitor/visitor"
 
+#: 站内搜索每页固定条数（实测 2025-11）；has_more 与文档都用这个口径
+PAGE_SIZE = 45
+
 #: 微博 statuses 里这些键统一搬进 Item.extra，方便下游按热度排序
 _EXTRA_KEYS = (
     "mid",
@@ -110,8 +113,10 @@ class WeiboAdapter(BaseAdapter):
     def _gen_visitor(self) -> Optional[tuple]:
         """换取 visitor 票据对 (SUB, SUBP)。
 
-        genvisitor 返回 JSONP：gen_callback({"retcode":20000000,"msg":"succ","data":{"tid":"..."}})
-        必须用正则抠 tid —— 它是 JSONP 不是合法 JSON。
+        输入：无（自建 fp 表单）；输出：(SUB, SUBP) 或 None（票据未下发）。
+        说明：HttpClient.post 默认要求 200，非 2xx 会直接抛 HttpError；
+        genvisitor 返回 JSONP 不是合法 JSON，只能用正则取 tid（限制到引号内
+        任意非引号字符，避免 `.*?` 误配到响应里其它字段）。
         """
         fp = json.dumps(
             {
@@ -128,7 +133,7 @@ class WeiboAdapter(BaseAdapter):
             data={"cb": "gen_callback", "fp": fp},
             headers={"Referer": "https://passport.weibo.com/visitor/visitor"},
         )
-        m = re.search(r'"tid"\s*:\s*"(.*?)"', r.text)
+        m = re.search(r'"tid"\s*:\s*"([^"]+)"', r.text)
         if not m:
             return None
         tid = m.group(1)
@@ -166,8 +171,9 @@ class WeiboAdapter(BaseAdapter):
         if self._ready and not force:
             return
         if self.cookie:
-            # 调用方给了登录态 Cookie，直接用，不覆盖
-            self.http.update_headers({"Cookie": self.cookie})
+            # 调用方给了登录态 Cookie，按域写进 jar；不要改全局 Cookie 头
+            # （共享 HttpClient 时会污染其它平台）。
+            self.http.set_cookie_string(self.cookie, domain=".weibo.com")
             self._ready = True
             return
         pair = self._gen_visitor()
@@ -188,7 +194,9 @@ class WeiboAdapter(BaseAdapter):
                 self._xsrf = c.value
                 break
         if self._xsrf:
-            self.http.update_headers({"X-XSRF-TOKEN": self._xsrf})
+            # 用按 host 的默认头，避免全局 X-XSRF-TOKEN 污染共享 HttpClient 的其它平台；
+            # 每次 bootstrap（含 force 重签）都写入最新值。
+            self.http.set_host_headers("weibo.com", {"X-XSRF-TOKEN": self._xsrf})
         self._ready = True
 
     # ----------------------------------------------------------- 搜索
@@ -211,17 +219,20 @@ class WeiboAdapter(BaseAdapter):
             params["since_id"] = kw["since_id"]
         j = self.http.get_json(SEARCH_API, params=params)
         if j.get("ok") != 1:
+            # 票据过期时让下次调用重新走 bootstrap，别让 _ready=True 把重签永久挡住。
+            self._ready = False
             raise RuntimeError(
-                "微博搜索返回异常：ok=%r url=%r（通常表示 visitor 票据失效，重新 bootstrap 即可）"
+                "微博搜索返回异常：ok=%r url=%r（通常表示 visitor 票据失效，下次调用会重新 bootstrap）"
                 % (j.get("ok"), str(j.get("url"))[:120])
             )
         statuses = j.get("statuses") or []
         items = [self._to_item(s) for s in statuses if isinstance(s, dict)]
         total = j.get("total_number")
+        has_more = bool(statuses) and (total is None or page * PAGE_SIZE < int(total or 0))
         return SearchPage(
             items=items,
             page=page,
-            has_more=bool(statuses) and (total is None or page * 10 < int(total or 0)),
+            has_more=has_more,
             cursor=None,
             total=int(total) if total is not None else None,
             raw={

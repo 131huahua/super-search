@@ -10,7 +10,7 @@
 
 const TAG_RE = /<\/?[a-zA-Z][^>]*>/g;
 const ZERO_WIDTH_RE = /[\u200b-\u200f\u202a-\u202e\ufeff]/g;
-// 控制字符保留 \t \n \r，其余替换成空格
+// 控制字符（含制表/换行/回车）先替换成空格，随后统一压成单行
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 const ENTITY_MAP: Record<string, string> = {
@@ -47,8 +47,10 @@ export function decodeEntities(input: string): string {
  */
 export function cleanText(value: unknown, maxChars?: number): string {
   if (value === null || value === undefined) return '';
-  const decoded = decodeEntities(String(value).replace(TAG_RE, ' '));
-  const plain = decoded
+  // 先解实体再剥标签：上游常把 HTML 转义成 &lt;img ...&gt;；反过来做的话
+  // 标签正则匹配不到实体文本，解码后却会还原成真标签留在「清洗后」的文本里
+  const plain = decodeEntities(String(value))
+    .replace(TAG_RE, ' ')
     .replace(ZERO_WIDTH_RE, '')
     .replace(CONTROL_RE, ' ')
     .replace(/\s+/g, ' ')

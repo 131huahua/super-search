@@ -208,6 +208,37 @@ describe('mergeResults', () => {
     }
   });
 
+  it('两份日期都在 7 天内（新鲜度同分）时仍取更新的日期，标题取更完整的那份', () => {
+    const olderIso = new Date(Date.now() - 6 * 86_400_000).toISOString();
+    const newerIso = new Date(Date.now() - 1 * 86_400_000).toISOString();
+    const base = { url: 'https://z.com/p', snippet: 's', rank: 0 };
+
+    // 旧的先到、新的后到：新鲜度都饱和在 1，仍必须取新日期
+    const merged = mergeResults(
+      [
+        batch('a', 0.8, [{ ...base, title: '短标题', publishedAt: olderIso }]),
+        batch('b', 0.8, [
+          { ...base, title: '更完整的标题 包含站点名 与栏目', publishedAt: newerIso },
+        ]),
+      ],
+      W,
+      5,
+    );
+    expect(merged[0]?.publishedAt).toBe(newerIso);
+    expect(merged[0]?.title).toBe('更完整的标题 包含站点名 与栏目');
+
+    // 反向顺序同样取更新日期（旧日期后到不能覆盖新日期）
+    const reversed = mergeResults(
+      [
+        batch('a', 0.8, [{ ...base, title: 't', publishedAt: newerIso }]),
+        batch('b', 0.8, [{ ...base, title: 't', publishedAt: olderIso }]),
+      ],
+      W,
+      5,
+    );
+    expect(reversed[0]?.publishedAt).toBe(newerIso);
+  });
+
   it('publishedAt 跟着最高新鲜度的那份副本走，不会显示旧日期却按新日期打分', () => {
     const old = { ...r('https://a.com/x', 0), publishedAt: '2020-01-01T00:00:00Z' };
     const fresh = { ...r('https://a.com/x', 1), publishedAt: new Date().toISOString() };

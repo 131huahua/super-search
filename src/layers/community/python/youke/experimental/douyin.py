@@ -50,6 +50,14 @@ def _ms_token(n: int = 107) -> str:
     return "".join(random.choice(alphabet) for _ in range(n))
 
 
+class _SignerUnavailable(RuntimeError):
+    """签名器模块缺失/导入失败。
+
+    单独成类（仍继承 RuntimeError 兼容旧调用方）是为了让 hot() 只在
+    「签名器不可用」时降级裸请求，而不是把网络错误也吞掉重发一次。
+    """
+
+
 @register
 class DouyinAdapter(BaseAdapter):
     name = "douyin"
@@ -115,13 +123,14 @@ class DouyinAdapter(BaseAdapter):
     def _sign(self, params: Dict[str, Any], method: str = "GET") -> str:
         """算出 a_bogus 值。
 
+        输入：请求参数字典、HTTP 方法；输出：a_bogus 字符串。
         a_bogus 的输入是"已排序已 urlencode 的 query string"，UA 必须与请求头一致，
-        否则服务端校验不过。签名器缺失时直接抛错，不静默降级。
+        否则服务端校验不过。签名器缺失时抛 _SignerUnavailable，不静默降级。
         """
         try:
             from ..signers.douyin_abogus import build_query, sign_abogus  # type: ignore
         except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
+            raise _SignerUnavailable(
                 "抖音签名需要 a_bogus，但 youke/signers/douyin_abogus.py 不可用（%s）。"
                 "免签名仍然可用的只有 hot() 热榜。" % exc
             ) from exc
@@ -135,13 +144,17 @@ class DouyinAdapter(BaseAdapter):
 
     # ------------------------------------------------------------------ 热榜
     def hot(self, limit: int = 50) -> List[Item]:
-        """抖音热榜 —— 免签名、免 Cookie，直接可用（带 a_bogus 更稳，缺失则裸请求）。"""
+        """抖音热榜 —— 免签名、免 Cookie，直接可用（带 a_bogus 更稳，缺失则裸请求）。
+
+        输入：最多返回多少条；输出：Item 列表。只有签名器不可用才降级裸请求，
+        网络/HTTP 错误照常冒泡，避免同一次请求被重发两遍加重风控。
+        """
         boot = self.bootstrap()
         p = dict(COMMON)
         p["msToken"] = boot.get("ms_token") or ""
         try:
             j = self._get_signed("/hot/search/list/", p)
-        except Exception:  # noqa: BLE001  签名器缺失时退到裸请求
+        except _SignerUnavailable:
             j = self.http.get_json(API + "/hot/search/list/", params=p)
         words = (j.get("data") or {}).get("word_list") or []
         out: List[Item] = []
@@ -193,7 +206,8 @@ class DouyinAdapter(BaseAdapter):
         boot = self.bootstrap()
         params["msToken"] = boot.get("ms_token") or ""
         if self.cookie:
-            self.http.update_headers({"Cookie": self.cookie})
+            # 写进按域隔离的 cookie jar，不用全局 Cookie 头污染共享 HttpClient
+            self.http.set_cookie_string(self.cookie, domain=".douyin.com")
         j = self._get_signed("/general/search/single/", params)
         sc = j.get("status_code")
         if sc == 2483:
@@ -252,7 +266,8 @@ class DouyinAdapter(BaseAdapter):
         boot = self.bootstrap()
         params["msToken"] = boot.get("ms_token") or ""
         if self.cookie:
-            self.http.update_headers({"Cookie": self.cookie})
+            # 同上：按域写入 cookie jar，避免共享 HttpClient 时把抖音票据发给别的平台
+            self.http.set_cookie_string(self.cookie, domain=".douyin.com")
         try:
             j = self._get_signed("/aweme/post/", params)
         except Exception as exc:  # noqa: BLE001

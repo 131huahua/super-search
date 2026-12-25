@@ -59,7 +59,13 @@ const provider: Provider = {
     // /v2/search 没有域名过滤参数：声明成「支持」会让模型以为过滤生效了
     warnUnsupported(q, ctx, { freshness: true, after: true, days: true });
     const bucket = q.days !== undefined ? bucketForDays(q.days) : q.freshness;
-    const tbs = q.after ? cdrForDate(q.after) : bucket ? TBS[bucket] : undefined;
+    const afterTbs = q.after ? cdrForDate(q.after) : undefined;
+    if (q.after && afterTbs === null) {
+      // 与 serper 同一口径：格式不对时 tbs 会变成 undefined，请求照样 200 但过滤没生效，
+      // 必须让调用方知道，不能静默丢掉时间条件
+      ctx.warn?.(`after=${q.after} 不是 YYYY-MM-DD，时间过滤没有生效`);
+    }
+    const tbs = q.after ? (afterTbs ?? undefined) : bucket ? TBS[bucket] : undefined;
 
     const res = await ctx.http('https://api.firecrawl.dev/v2/search', {
       method: 'POST',

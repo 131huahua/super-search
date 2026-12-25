@@ -3,7 +3,7 @@ import { parseJson, toRanked, warnUnsupported } from './helpers.js';
 import { effectiveBucket, requireKey, type Provider } from './types.js';
 
 interface BochaResponse {
-  code?: number;
+  code?: number | string;
   msg?: string;
   data?: {
     webPages?: {
@@ -60,17 +60,28 @@ export const bocha: Provider = {
     if (!res.ok) throw classifyHttp('bocha', res.status, body, res.headers.get('retry-after'));
 
     const json = parseJson<BochaResponse>('bocha', body);
-    if (typeof json.code === 'number' && json.code !== 200 && json.code !== 0) {
+    // 业务码可能是数字，也可能被序列化成字符串（"401"）：只认 number 会把上游错误
+    // 当成「成功但 0 条结果」；非数字字符串同样不能放行。200 与 0 都表示成功
+    const rawCode = json.code;
+    const code =
+      typeof rawCode === 'number'
+        ? rawCode
+        : typeof rawCode === 'string' && /^-?\d+$/.test(rawCode.trim())
+          ? Number(rawCode.trim())
+          : typeof rawCode === 'string'
+            ? Number.NaN
+            : undefined;
+    if (code !== undefined && code !== 200 && code !== 0) {
       // 业务码也要按错误类别分：401 必须归 auth，否则多 key 轮换会短路
       const kind =
-        json.code === 401
+        code === 401
           ? 'auth'
-          : json.code === 402
+          : code === 402
             ? 'quota'
-            : json.code === 429
+            : code === 429
               ? 'rate_limit'
               : 'bad_request';
-      throw new ProviderError(kind, `bocha: ${json.code} ${json.msg ?? ''}`);
+      throw new ProviderError(kind, `bocha: ${String(rawCode)} ${json.msg ?? ''}`);
     }
 
     return toRanked(

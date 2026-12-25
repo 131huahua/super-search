@@ -485,6 +485,25 @@ export interface LifeExecuteDeps {
 }
 
 /**
+ * 构造超免费额后的付费额度。输入基础 quota、官方免费日额、单价与用户显式日上限；
+ * 输出新的 paid quota。
+ * 为什么删掉与 freeDaily 相同的 limitDaily：baseQuota.limitDaily 默认只是「官方免费额度」
+ * 的口径；若继续带着它，dayCalls 到 100 转成 paid 时 overCountCap 仍会因
+ * dayCalls >= 100 直接拒掉，付费分支永远走不到。用户显式配置的 limitDaily 必须保留，
+ * 那是真正的总次数上限。
+ */
+function paidLifeQuota(
+  quota: ProviderQuota,
+  freeDaily: number,
+  unitPriceCny: number,
+  explicitDaily?: number,
+): ProviderQuota {
+  const paid: ProviderQuota = { ...quota, kind: 'paid', unitPriceCny };
+  if (explicitDaily === undefined && paid.limitDaily === freeDaily) delete paid.limitDaily;
+  return paid;
+}
+
+/**
  * 带额度/次数上限记账的生活服务执行入口（MCP/HTTP/意图速览共用）。
  * 输入：请求对象与依赖（账本/健康/配置/桥接执行器）；输出：LifeResult。
  * 为什么在失败时也 settle：预占必须释放，否则并发/下次调用会被在途占用卡住；
@@ -501,17 +520,37 @@ export async function executeLifeService(
   }
   let quota = baseQuota;
   let cost = 0;
-  if (deps.ledger && unitPriceCny !== undefined && freeDaily !== undefined) {
+  const explicitDaily =
+    typeof deps.providerConfig?.limitDaily === 'number' ? deps.providerConfig.limitDaily : undefined;
+  const overage = unitPriceCny !== undefined && freeDaily !== undefined
+    ? { freeDaily, unitPriceCny }
+    : undefined;
+  if (deps.ledger && overage) {
     const snap = deps.ledger.snapshot(id, quota);
-    if (snap.dayCalls >= freeDaily) {
+    if (snap.dayCalls >= overage.freeDaily) {
       // 超出官方免费日额度后按付费调用处理：受 policy.mode（免费优先会拒绝）与金额闸门约束
-      cost = unitPriceCny;
-      quota = { ...quota, kind: 'paid', unitPriceCny };
+      cost = overage.unitPriceCny;
+      quota = paidLifeQuota(quota, overage.freeDaily, overage.unitPriceCny, explicitDaily);
     }
   }
   let reserved = false;
   if (deps.ledger) {
-    const verdict: true | SkipReason = deps.ledger.reserve(id, quota, cost);
+    let verdict: true | SkipReason = deps.ledger.reserve(id, quota, cost);
+    // 并发边界：快照只读、不含在途调用，可能把本应超出免费额的这笔先判成免费；
+    // reserve 内部按 dayCalls + inflight 发现免费日额已满会回 quota_exhausted。
+    // 若该服务支持官方超额计费，改按付费额度重试一次，让 policy.mode / 预算闸门决定放行，
+    // 而不是把它误报成「次数上限已用尽」。
+    if (verdict === 'quota_exhausted' && cost === 0 && overage) {
+      const paid = paidLifeQuota(baseQuota, overage.freeDaily, overage.unitPriceCny, explicitDaily);
+      const retry = deps.ledger.reserve(id, paid, overage.unitPriceCny);
+      if (retry === true) {
+        quota = paid;
+        cost = overage.unitPriceCny;
+        verdict = true;
+      } else {
+        verdict = retry;
+      }
+    }
     if (verdict !== true) {
       return lifeFail(
         service,
@@ -642,6 +681,15 @@ export async function defaultLifeRunner(
     child.on('error', (err) => finish(() => reject(new Error(`生活服务脚本启动失败：${err.message}`))));
     child.on('close', (code) => {
       finish(() => {
+        if (code !== 0) {
+          // 非 0 退出是解释器/脚本级异常：即使 stdout 有残留内容也不能当 JSON 结果，
+          // 把 exit code 与 stderr 带回错误，Windows 上缺模块等问题才查得到原因。
+          const detail = stderr.trim().slice(0, 300);
+          reject(new Error(
+            `生活服务脚本异常退出（exit ${code ?? 'signal'}）：${detail || '无 stderr 输出'}`,
+          ));
+          return;
+        }
         if (stdout.trim()) {
           resolve(stdout);
           return;

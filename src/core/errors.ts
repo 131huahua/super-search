@@ -12,7 +12,9 @@ export class ProviderError extends Error {
   readonly retryAfterMs?: number;
 
   constructor(kind: ErrorKind, message: string, retryAfterMs?: number) {
-    super(message);
+    // 出口打码放在构造处：message 会进 warnings / HTTP 响应 / testProvider / 日志，
+    // 不只有 health 一条消费路径；只在 health 打码会漏掉其它出口
+    super(redactSecrets(message));
     this.name = 'ProviderError';
     this.kind = kind;
     this.retryAfterMs = retryAfterMs;

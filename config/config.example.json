@@ -92,7 +92,6 @@
   "community": {
     "intentAuto": true,
     "intentPlatforms": [
-      "xiaohongshu",
       "zhihu",
       "weibo"
     ],

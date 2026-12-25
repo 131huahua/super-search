@@ -38,7 +38,10 @@ async function search(ctx: FreeEngineCtx): Promise<FreeHit[]> {
     if (!raw || typeof raw !== 'object') continue;
     const title = cleanText(raw.title);
     if (!title) continue;
-    const id = String(raw.objectID ?? '').replace(/\D/g, '');
+    // Algolia 的 objectID 只认纯数字 HN item id：先校验再拼讨论页链接，
+    // 不能把「123abc」剥成「123」拼出一条指向别的帖子的链接
+    const rawId = String(raw.objectID ?? '').trim();
+    const id = /^\d+$/.test(rawId) ? rawId : '';
     let target = '';
     if (typeof raw.url === 'string' && /^https?:\/\//i.test(raw.url)) {
       try {

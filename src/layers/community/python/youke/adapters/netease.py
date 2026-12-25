@@ -36,6 +36,7 @@ import os
 import random
 import string
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from ..core.base import BaseAdapter, Item, SearchPage
 from ..core.registry import register
@@ -116,7 +117,8 @@ class NeteaseAdapter(BaseAdapter):
             }
         )
         if cookie:
-            self.http.update_headers({"Cookie": cookie})
+            # 按域写入 cookie jar；全局 Cookie 头会污染共享 HttpClient 的其它平台
+            self.http.set_cookie_string(cookie, domain="music.163.com")
         self.use_weapi = opts.get("use_weapi", True) and _HAS_CRYPTO
         for k, v in (
             ("os", "pc"),
@@ -236,23 +238,39 @@ class NeteaseAdapter(BaseAdapter):
         songs = js.get("songs") or []
         out: Dict[str, Any] = {"id": sid, "found": bool(songs), "raw": js}
         if songs:
-            out.update(self._norm(songs[0]))
+            info = self._norm(songs[0])
+            # 以调用方请求的 id 为准：异常响应若带错 id，不能悄悄改写返回对象。
+            info["id"] = sid
+            out.update(info)
             out["url"] = SONG_PAGE % sid
             out["play_url"] = self.song_url(sid)
         return out
 
     # ---------------------------------------------------------- 直链
     def song_url(self, song_id: Any, **kw: Any) -> Optional[str]:
-        """outer/url 302 直链。VIP(fee=1) 会跳 /404 -> 返回 None。"""
+        """outer/url 302 直链。VIP(fee=1) 会跳 /404 -> 返回 None。
+
+        输入：歌曲 id；输出：仅当跳转到 *.music.126.net 的 http(s) 直链，否则 None。
+        为什么走 HttpClient.request 而不是直接 _session.get：统一拿限速/重试/代理，
+        并校验 Location 主机，避免上游异常跳转被下游当成合法直链继续跟（SSRF/开放跳转面）。
+        """
         url = OUTER % song_id
         # 不跟随跳转，直接读 Location（/404 表示该曲目不对外开放）
         try:
-            resp = self.http._session.get(
-                url, timeout=self.http.timeout, allow_redirects=False
+            resp = self.http.request(
+                "GET", url,
+                timeout=self.http.timeout,
+                allow_redirects=False,
+                allow_status=(200, 301, 302, 404),
             )
         except Exception:
             return None
         loc = resp.headers.get("Location") or ""
         if resp.status_code in (301, 302) and loc and "/404" not in loc:
-            return loc
+            parsed = urlparse(loc)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme in ("http", "https") and (
+                host == "music.126.net" or host.endswith(".music.126.net")
+            ):
+                return loc
         return None

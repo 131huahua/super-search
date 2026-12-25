@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+import { QuotaLedger } from '../src/core/quota.js';
 import { detectLifeIntent } from '../src/layers/life/intent.js';
 import {
+  LIFE_PYTHON_DEFAULT,
   LIFE_QUOTAS,
+  defaultLifeRunner,
   executeLifeService,
   lifeKeyConfigured,
   lifeKeyEnvFromConfig,
@@ -292,6 +298,22 @@ describe('生活服务扩展：新服务校验与按意图自动识别', () => {
     const loc = detectLifeIntent('我现在在哪');
     expect(loc.service).toBe('location');
 
+    // 句首多个客套/动词要连续剥掉：一次只剥一个会得到「一下广州南」，或被 ^.*? 吃掉站名首字
+    expect(detectLifeIntent('帮我看一下广州南到深圳北的高铁').payload).toMatchObject({
+      from: '广州南',
+      to: '深圳北',
+    });
+    expect(detectLifeIntent('我想查广州南到深圳北的高铁').payload).toMatchObject({
+      from: '广州南',
+      to: '深圳北',
+    });
+    expect(detectLifeIntent('查一下广州南到深圳北的高铁').payload).toMatchObject({ from: '广州南' });
+    // 触发词在句尾（不紧贴到达站）也应命中
+    expect(detectLifeIntent('广州南到深圳北的高铁，怎么买票查一下').payload).toMatchObject({
+      from: '广州南',
+      to: '深圳北',
+    });
+
     expect(detectLifeIntent('附近的新闻').matched).toBe(false);
     expect(detectLifeIntent('Super Search 架构').matched).toBe(false);
   });
@@ -348,8 +370,10 @@ describe('生活服务额度/计费与状态记账', () => {
     expect(okRes.ok).toBe(true);
     expect(settled).toBe(1);
     expect(recorded).toHaveLength(1);
-    // 当天已到免费额度 100：超出的这次按官网单价 ¥0.003 记账，且额度按 paid 走（受免费优先/预算闸门约束）
+    // 当天已到免费额度 100：超出的这次按官网单价 ¥0.003 记账，且额度按 paid 走（受免费优先/预算闸门约束）；
+    // 默认 baseQuota.limitDaily=100 只是官方免费额，转付费时必须去掉，否则付费路径会被它自己拒掉
     expect(reservedQuota).toMatchObject({ kind: 'paid', unitPriceCny: 0.003 });
+    expect(reservedQuota).not.toHaveProperty('limitDaily');
     expect(recorded[0]).toMatchObject({ id: 'life-nearby', usage: { costCny: 0.003 } });
   });
 });
@@ -360,6 +384,10 @@ describe('生活服务 KEY 配置（高德/滴滴）', () => {
     expect(lifeKeyEnvFromConfig({
       providers: { 'life-amap': { key: 'amap-123' }, 'life-taxi': { key: 'didi-456' } },
     })).toEqual({ SUPER_LIFE_AMAP_KEY: 'amap-123', DIDI_MCP_KEY: 'didi-456' });
+    // 空白 key 不能写进子进程环境，否则 Python 侧会误判「已配置」
+    expect(lifeKeyEnvFromConfig({
+      providers: { 'life-amap': { key: '   ' }, 'life-taxi': { key: '\t' } },
+    })).toEqual({});
     const opts = lifeRunOptionsFromConfig({
       life: { locationDb: 'C:/db/loc.db' },
       providers: { 'life-amap': { key: 'amap-123' } },
@@ -371,5 +399,157 @@ describe('生活服务 KEY 配置（高德/滴滴）', () => {
     expect(lifeKeyConfigured('train', {})).toBe(true);
     expect(lifeKeyConfigured('nearby', { providers: { 'life-amap': { key: 'k' } } })).toBe(true);
     expect(lifeKeyConfigured('taxi', { providers: { 'life-taxi': { key: 'k' } } })).toBe(true);
+  });
+
+  it('lifeKeyConfigured：环境变量命中即视为已配置（不依赖注册表）', () => {
+    vi.stubEnv('SUPER_LIFE_AMAP_KEY', 'env-amap');
+    vi.stubEnv('DIDI_MCP_KEY', 'env-didi');
+    try {
+      expect(lifeKeyConfigured('nearby', {})).toBe(true);
+      expect(lifeKeyConfigured('taxi', {})).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('生活服务超额计费（真实 QuotaLedger）', () => {
+  const dirs: string[] = [];
+  const ledgers: QuotaLedger[] = [];
+
+  /** 建一个临时账本并登记清理。输入策略与总闸；输出账本。 */
+  function makeLedger(policy: 'allow-paid' | 'free-only', totalCny = 50): QuotaLedger {
+    const dir = mkdtempSync(join(tmpdir(), 'life-ledger-'));
+    dirs.push(dir);
+    const ledger = new QuotaLedger(join(dir, 'usage.json'), { policy, totalCny });
+    ledgers.push(ledger);
+    return ledger;
+  }
+
+  /** 预置当日已调用次数。输入账本、服务 id、额度与次数；无输出。 */
+  function seedCalls(ledger: QuotaLedger, id: string, quota: ReturnType<typeof lifeQuotaFor>['quota'], count: number): void {
+    for (let i = 0; i < count; i++) ledger.record(id, quota, { units: 1, costCny: 0 });
+  }
+
+  const okJson = JSON.stringify({
+    service: 'nearby', ok: true, source: 'amap', note: '', summary: 'ok', items: [], meta: {},
+  });
+
+  afterEach(async () => {
+    // 先等排队写盘落完再删临时目录，避免 ENOENT 噪声
+    await Promise.all(ledgers.splice(0).map((ledger) => ledger.flush().catch(() => {})));
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('free-only：到 100 次后给「已超出免费额度」而不是「次数上限已用尽」，且不启动脚本', async () => {
+    const ledger = makeLedger('free-only');
+    const base = lifeQuotaFor('nearby').quota;
+    seedCalls(ledger, 'life-nearby', base, 100);
+    let calls = 0;
+    const out = await executeLifeService(
+      { service: 'nearby' },
+      { ledger, run: async () => { calls += 1; return okJson; } },
+    );
+    expect(out.ok).toBe(false);
+    expect(out.note).toContain('已超出免费额度');
+    expect(out.note).toContain('paid_disabled');
+    expect(calls).toBe(0);
+  });
+
+  it('allow-paid：到 100 次后自动按 ¥0.003/次记账并放行', async () => {
+    const ledger = makeLedger('allow-paid');
+    const base = lifeQuotaFor('nearby').quota;
+    seedCalls(ledger, 'life-nearby', base, 100);
+    const out = await executeLifeService(
+      { service: 'nearby' },
+      { ledger, run: async () => okJson },
+    );
+    expect(out.ok).toBe(true);
+    const snap = ledger.snapshot('life-nearby', base);
+    expect(snap.dayCalls).toBe(101);
+    expect(snap.daySpentCny).toBeCloseTo(0.003, 6);
+  });
+
+  it('allow-paid：用户显式 limitDaily 仍是总次数硬上限', async () => {
+    const ledger = makeLedger('allow-paid');
+    const base = lifeQuotaFor('nearby').quota;
+    seedCalls(ledger, 'life-nearby', base, 100);
+    let calls = 0;
+    const capped = await executeLifeService(
+      { service: 'nearby' },
+      { ledger, providerConfig: { limitDaily: 100 }, run: async () => { calls += 1; return okJson; } },
+    );
+    expect(capped.ok).toBe(false);
+    expect(capped.note).toContain('次数上限已用尽');
+    expect(calls).toBe(0);
+
+    const raised = await executeLifeService(
+      { service: 'nearby' },
+      { ledger, providerConfig: { limitDaily: 150 }, run: async () => okJson },
+    );
+    expect(raised.ok).toBe(true);
+    expect(ledger.snapshot('life-nearby', base).dayCalls).toBe(101);
+  });
+
+  it('并发边界：第 99 次已成功时同时进来的两笔，一笔免费一笔按付费', async () => {
+    const ledger = makeLedger('allow-paid');
+    const base = lifeQuotaFor('nearby').quota;
+    seedCalls(ledger, 'life-nearby', base, 99);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started = 0;
+    const run = async (): Promise<string> => {
+      started += 1;
+      if (started === 1) await gate;
+      return okJson;
+    };
+    const first = executeLifeService({ service: 'nearby' }, { ledger, run });
+    // 第一笔已同步完成预占并停在 run 的 gate 上；第二笔此刻进来应识别出免费名额只剩 0
+    const second = executeLifeService({ service: 'nearby' }, { ledger, run });
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.ok).toBe(true);
+    expect(b.ok).toBe(true);
+    const snap = ledger.snapshot('life-nearby', base);
+    expect(snap.dayCalls).toBe(101);
+    expect(snap.daySpentCny).toBeCloseTo(0.003, 6);
+  });
+});
+
+describe('defaultLifeRunner 进程错误处理', () => {
+  it('非 0 退出时即使 stdout 有内容也按失败报出 exit code', async () => {
+    try {
+      execFileSync(LIFE_PYTHON_DEFAULT, ['--version'], { stdio: 'ignore' });
+    } catch {
+      return; // 本机没有 python 时跳过，不让打包/校验环境因缺解释器误报
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'life-runner-'));
+    try {
+      // sitecustomize 在桥接脚本结束时把已打印的 stdout 保留下来，但以 exit 1 退出，
+      // 模拟「stdout 有残留 JSON、解释器却异常退出」的现场
+      writeFileSync(
+        join(dir, 'sitecustomize.py'),
+        [
+          'import builtins, sys',
+          '_orig = builtins.print',
+          'def _p(*a, **k):',
+          '    _orig(*a, **k)',
+          '    sys.stdout.flush()',
+          '    raise SystemExit(1)',
+          'builtins.print = _p',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      await expect(
+        defaultLifeRunner(JSON.stringify({ service: 'unknown' }), {
+          python: LIFE_PYTHON_DEFAULT,
+          env: { PYTHONPATH: dir },
+          timeoutMs: 10000,
+        }),
+      ).rejects.toThrow(/异常退出.*exit 1/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

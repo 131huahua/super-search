@@ -79,13 +79,21 @@ def latest_location() -> dict:
         raise LookupError("location.db 里一条定位都没有")
 
     r = dict(zip(cols, row))
+    missing = [name for name in ("ts", "lat", "lon") if name not in r]
+    if missing:
+        raise LookupError(f"location 表缺少必需列：{', '.join(missing)}")
+    # ts 必须能转成数字：SQLite 动态类型下可能是字符串/None，直接除法会抛无上下文的
+    # TypeError；转 float 同时兼容字符串数字，失败时抛带列名的 LookupError。
+    try:
+        ts = float(r["ts"]) / 1000.0
+    except (TypeError, ValueError):
+        raise LookupError(f"location.ts 不是数字时间戳：{r['ts']!r}") from None
     lat, lon = r["lat"], r["lon"]
     gcj_lat, gcj_lon = r.get("gcj_lat"), r.get("gcj_lon")
 
     # 高德要 GCJ-02；库里没有转换值时退回原始 WGS-84（会有几百米偏移，但总比没有强）
     use_gcj = gcj_lat is not None and gcj_lon is not None
 
-    ts = r["ts"] / 1000.0
     age = max(0.0, time.time() - ts)
 
     # 两个 stale 来源取并集：入库端已经判定过期的，或者时间太旧的
@@ -145,16 +153,22 @@ def _cache_conn() -> sqlite3.Connection:
 
     输入：无
     输出：sqlite3.Connection
+    为什么建表失败要手动 close：调用方拿到连接后才进 try/finally，
+    若 CREATE TABLE 在这里抛异常，连接还没交出去就泄漏了。
     """
     CACHE_DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(CACHE_DB)
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS poi_cache ("
-        "  k TEXT PRIMARY KEY,"
-        "  payload TEXT NOT NULL,"
-        "  created_at INTEGER NOT NULL"
-        ")"
-    )
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS poi_cache ("
+            "  k TEXT PRIMARY KEY,"
+            "  payload TEXT NOT NULL,"
+            "  created_at INTEGER NOT NULL"
+            ")"
+        )
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 

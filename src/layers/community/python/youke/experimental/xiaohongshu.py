@@ -91,6 +91,21 @@ _INIT_STATE_RE = re.compile(
     r"window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>", re.S
 )
 
+#: 只替换 JSON 字符串字面量之外的裸 `undefined`；字符串里的同名单词原样保留。
+_UNDEFINED_RE = re.compile(r'"(?:\\.|[^"\\])*"|(?<![\w$])undefined(?![\w$])')
+
+
+def _undefined_to_null(text: str) -> str:
+    """把 SSR 脚本里的裸 JS `undefined` 换成 JSON 的 null。
+
+    输入：脚本内原始文本；输出：可被 json.loads 解析的文本。
+    为什么不用全局 replace("undefined", "null")：笔记标题/正文里出现
+    字符串 "undefined" 会被一起改写，导致数据被篡改甚至结构损坏。
+    """
+    return _UNDEFINED_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith('"') else "null", text
+    )
+
 #: 自定义 base64 变体字符表（来自 xhs 包 help.py，MIT）
 _SHIELD_TABLE = "A4NjFqYu5wPHsO0XTdDgMa2r1ZQocVte9UJBvk6/7=yRnhISGKblCWi+LpfE8xzm3"
 
@@ -201,15 +216,26 @@ class XiaohongshuAdapter(BaseAdapter):
         self._warm = True
 
     def _set_anon_cookies(self) -> None:
-        self.http.cookies.clear()
+        """写入小红书匿名 cookie（a1/webId）与调用方 cookie。
+
+        输入：self.cookie（可空）；输出：无，直接改 self.http 的 cookie jar。
+        为什么不再 cookies.clear()：共享 HttpClient 时会把微博/B站等其他平台
+        的票据一起抹掉；这里只清小红书域下的旧项，避免跨平台串扰。
+        """
+        site_cookies = [
+            c for c in self.http.cookies
+            if (c.domain or "").lstrip(".").endswith("xiaohongshu.com")
+        ]
+        for c in site_cookies:
+            try:
+                self.http.cookies.clear(c.domain, c.path, c.name)
+            except KeyError:
+                pass
         self.http.set_cookie("a1", self._a1, domain=".xiaohongshu.com")
         self.http.set_cookie("webId", self._web_id, domain=".xiaohongshu.com")
-        # 调用方若传了 cookie（含 web_session），整串塞进去
+        # 调用方若传了 cookie（含 web_session），整串解析后按域写入
         if self.cookie:
-            for part in self.cookie.split(";"):
-                k, _, v = part.strip().partition("=")
-                if k:
-                    self.http.set_cookie(k, v, domain=".xiaohongshu.com")
+            self.http.set_cookie_string(self.cookie, domain=".xiaohongshu.com")
 
     # ----------------------------------------------------------- 搜索
     def search(self, keyword: str, page: int = 1, page_size: int = 20, **kw: Any) -> SearchPage:
@@ -385,12 +411,15 @@ class XiaohongshuAdapter(BaseAdapter):
     # ----------------------------------------------------------- 内部
     @staticmethod
     def _parse_state(html: str) -> Dict[str, Any]:
-        """从 SSR HTML 抽 window.__INITIAL_STATE__（undefined 需先替成 null）。"""
+        """从 SSR HTML 抽 window.__INITIAL_STATE__。
+
+        输入：页面 HTML 文本；输出：解析后的 dict（找不到/解析失败返回 {}）。
+        """
         m = _INIT_STATE_RE.search(html)
         if not m:
             return {}
         try:
-            return json.loads(m.group(1).replace("undefined", "null"))
+            return json.loads(_undefined_to_null(m.group(1)))
         except ValueError:
             return {}
 

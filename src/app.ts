@@ -209,10 +209,6 @@ export async function createApp(
   }
   // 探活窗口内用户改了配置：这一轮的出口结论已过期，让下一次探活重新算
   if (loaded.config !== cfgAtProbe) invalidateProbe();
-  if (opts.signal?.aborted) {
-    await app.close();
-    throw new Error('启动被中断');
-  }
   cache.prune();
 
   return app;

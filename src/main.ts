@@ -20,6 +20,37 @@ function flagValue(args: string[], flag: string): string | undefined {
   return value !== undefined && !/^--?[A-Za-z]/.test(value) ? value : undefined;
 }
 
+/**
+ * 等 server.close 排空在途连接，但最多等 timeoutMs。
+ * 输入：带 close 的 server 与超时毫秒；输出：关闭完成或超时后 resolve。
+ * 为什么要有上限：stdio 客户端断开后若还有长请求，无限等待会卡住 SIGINT/SIGTERM 收尾，
+ * 后面的 app.close()（账本 flush）永远跑不到，与 HTTP 模式 5 秒兜底保持一致
+ */
+function closeServerWithin(
+  server: { close: (cb?: () => void) => unknown },
+  timeoutMs: number,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    timer.unref?.();
+    try {
+      const maybe = server.close(finish);
+      if (maybe && typeof (maybe as Promise<void>).then === 'function') {
+        (maybe as Promise<void>).then(finish, finish);
+      }
+    } catch {
+      finish();
+    }
+  });
+}
+
 /** 统一的关停入口：把子进程、账本、连接池都收干净，再按 given code 退出 */
 async function closeAndExit(
   app: Awaited<ReturnType<typeof createApp>>,
@@ -40,11 +71,20 @@ async function main(): Promise<void> {
   const stdio = args.includes('--stdio');
 
   const configPath = flagValue(args, '--config');
+  // 只有 flag 没有值时报错退出：静默忽略会让用户以为切了配置，实际还在读默认路径
+  if (args.includes('--config') && configPath === undefined) {
+    process.stderr.write('--config 需要一个配置文件路径\n');
+    process.exit(1);
+  }
   if (configPath) process.env.WEBSEARCH_CONFIG = configPath;
 
   // --port 必须在 createApp 之前校验：createApp 会先跑 20 秒探活并冷启 npx daemon，
   // 非法端口拖到最后才报错，用户白等一轮
   const portRaw = flagValue(args, '--port');
+  if (args.includes('--port') && portRaw === undefined) {
+    process.stderr.write('--port 需要一个 1-65535 的整数\n');
+    process.exit(1);
+  }
   let portOverride: number | undefined;
   if (portRaw !== undefined) {
     const parsed = Number(portRaw);
@@ -87,7 +127,7 @@ async function main(): Promise<void> {
       const shutdown = async (): Promise<void> => {
         if (closing) return;
         closing = true;
-        await closeAndExit(app, 0, () => server.close().catch(() => {}));
+        await closeAndExit(app, 0, () => closeServerWithin(server, 3000));
       };
       process.on('SIGINT', () => void shutdown());
       process.on('SIGTERM', () => void shutdown());

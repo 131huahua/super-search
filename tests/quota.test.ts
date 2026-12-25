@@ -39,6 +39,21 @@ describe('额度账本', () => {
     expect(ledger.canCall('x', quota)).toBe(false);
   });
 
+  it('record 的 dayCalls 与 monthCalls/totalCalls 同按 units 累加，limitDaily 不被少算', () => {
+    const { ledger } = make();
+    const quota = { kind: 'free' as const, limitDaily: 3 };
+    ledger.record('x', quota, { units: 2 });
+    const snap = ledger.snapshot('x', quota);
+    expect(snap.dayCalls).toBe(2);
+    expect(snap.monthCalls).toBe(2);
+    expect(snap.totalCalls).toBe(2);
+
+    // 已用 2/3：第一笔还在途时第二笔就应被日上限拦住
+    expect(ledger.reserve('x', quota, 0)).toBe(true);
+    expect(ledger.reserve('x', quota, 0)).toBe('quota_exhausted');
+    ledger.settle('x', 0);
+  });
+
   it('monthly 用满后拒绝', () => {
     const { ledger } = make();
     const quota = { kind: 'monthly' as const, limit: 2 };

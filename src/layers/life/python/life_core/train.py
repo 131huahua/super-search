@@ -400,18 +400,20 @@ def _today() -> _date:
 
 
 def _prep(from_station: str, to_station: str, date: str) -> tuple[str, dict, dict]:
-    """校验日期、把站名换成车站记录。输入站名与日期；输出 (日期, 出发站, 到达站)。
+    """校验日期、把站名换成车站记录。输入站名与日期；输出 (规范化日期, 出发站, 到达站)。
 
     为什么抽成函数：直达和中转两套查询的前置校验完全一样，
     各写一遍迟早出现「直达能查、中转报格式错」这种不一致。
+    为什么返回 d.isoformat() 而不是原始输入：strptime 接受 2026-1-5，
+    12306 的 train_date 只认补零的 YYYY-MM-DD；同时「今天」只取一次，避免跨零点两次取值不一致。
     """
-    day = date.strip() or _today().isoformat()
+    today = _today()
+    day = date.strip() or today.isoformat()
     try:
         d = datetime.strptime(day, "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(f"日期格式应为 YYYY-MM-DD，收到 {day!r}")
 
-    today = _today()
     if d < today:
         raise ValueError(f"{day} 已经过去了，12306 查不到历史车次")
     if d > today + timedelta(days=14):
@@ -425,7 +427,7 @@ def _prep(from_station: str, to_station: str, date: str) -> tuple[str, dict, dic
     dest = resolve_station(to_station)
     if dest is None:
         raise ValueError(_station_error("到达站", to_station))
-    return day, origin, dest
+    return d.isoformat(), origin, dest
 
 
 def query(from_station: str, to_station: str, date: str = "",

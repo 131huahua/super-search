@@ -6,6 +6,10 @@ import { WEIGHT_PRESETS, isWeightPresetValue } from '../core/weights.js';
 import { MAX_PROVIDERS_CAP } from '../core/route.js';
 
 const ENV_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const hasOwn = (target: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(target, key);
+/** 合并配置时禁止写入的原型相关键：避免 JSON 补丁里的 __proto__ 改掉结果对象原型 */
+const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function defaultConfigPath(): string {
   const fromEnv = process.env.WEBSEARCH_CONFIG;
@@ -24,7 +28,11 @@ export function expandEnv(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(expandEnv);
   if (value !== null && typeof value === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) out[k] = expandEnv(v);
+    for (const [k, v] of Object.entries(value)) {
+      // JSON.parse 会把 "__proto__" 变成自有属性；直接 out[k]= 会触发原型 setter
+      if (UNSAFE_CONFIG_KEYS.has(k)) continue;
+      out[k] = expandEnv(v);
+    }
     return out;
   }
   return value;
@@ -78,8 +86,13 @@ export function mergeConfig<T>(base: T, override: unknown): T {
     return (override === undefined ? base : (override as T));
   }
   const out: Record<string, unknown> = { ...base };
+  // 展开 base 时 own 的 __proto__ 是数据属性；先删掉再合并，避免它随补丁一起写回
+  for (const key of UNSAFE_CONFIG_KEYS) delete out[key];
   for (const [k, v] of Object.entries(override)) {
-    out[k] = k in out ? mergeConfig((out as Record<string, unknown>)[k], v) : v;
+    // 只读自有属性：k in out 会把 toString/constructor 等继承键当已有对象递归；
+    // 同时跳过 __proto__/constructor/prototype，挡住 JSON 补丁篡改结果对象原型
+    if (UNSAFE_CONFIG_KEYS.has(k)) continue;
+    out[k] = hasOwn(out, k) ? mergeConfig(out[k], v) : v;
   }
   return out as T;
 }

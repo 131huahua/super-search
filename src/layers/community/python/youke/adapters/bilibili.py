@@ -20,6 +20,8 @@
 from __future__ import annotations
 
 import hashlib
+import html
+import re
 import time
 import urllib.parse
 from typing import Any, Dict, List, Optional
@@ -47,8 +49,18 @@ def _img_key(url: str) -> str:
 
 
 def mixin_key(img_key: str, sub_key: str) -> str:
-    raw = img_key + sub_key
-    return "".join(raw[i] for i in MIXIN_KEY_ENC_TAB if i < len(raw))[:32]
+    """把 nav 下发的 img_key/sub_key 按官方重排表混成 WBI mixin key。
+
+    输入：两段各 32 字符的 key；输出：32 字符 mixin key。
+    为什么先校验总长：重排表最大下标 63，短串若不报错会少拼字符、
+    算出错误签名，表现为请求反复 -403/-352，很难定位。
+    """
+    raw = (img_key or "") + (sub_key or "")
+    if len(raw) < 64:
+        raise ValueError(
+            "bilibili WBI mixin key 需要 img_key+sub_key 共 64 字符，实际 %d" % len(raw)
+        )
+    return "".join(raw[i] for i in MIXIN_KEY_ENC_TAB)[:32]
 
 
 def sign_wbi(params: Dict[str, Any], mixin: str) -> Dict[str, Any]:
@@ -71,26 +83,30 @@ def sign_wbi(params: Dict[str, Any], mixin: str) -> Dict[str, Any]:
 
 
 def _clean(s: Optional[str]) -> str:
-    """搜索结果标题里带 <em class="keyword"> 高亮。"""
+    """去掉搜索标题里服务端插入的 HTML 高亮标签并还原实体。
+
+    输入：可能含 `<em class="keyword">` 等标签与实体的标题；输出：纯文本。
+    为什么用正则+html.unescape：服务端可能换/加其它标签与十六进制实体
+    （如 `&#x27;`），逐个 replace 会漏掉，把 HTML 片段带进展示标题。
+    """
     if not s:
         return ""
-    for a, b in (
-        ('<em class="keyword">', ""),
-        ("</em>", ""),
-        ("&amp;", "&"),
-        ("&quot;", '"'),
-        ("&#39;", "'"),
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-    ):
-        s = s.replace(a, b)
-    return s
+    return html.unescape(re.sub(r"<[^>]+>", "", s))
 
 
 def _pic(u: Optional[str]) -> str:
+    """把封面地址规范成可用的 http(s) 绝对 URL；未知协议返回空串。
+
+    输入：接口返回的图片 URL（可能协议相对 // 或异常 data:/javascript:）；
+    输出：http(s) URL 或 ""。
+    """
     if not u:
         return ""
-    return u if u.startswith("http") else "https:" + u
+    if u.startswith("//"):
+        return "https:" + u
+    if u.startswith(("http://", "https://")):
+        return u
+    return ""
 
 
 @register
@@ -112,7 +128,9 @@ class BilibiliAdapter(BaseAdapter):
             }
         )
         if cookie:
-            self.http.update_headers({"Cookie": cookie})
+            # 写进按域隔离的 cookie jar；update_headers 的全局 Cookie 头
+            # 会污染共享 HttpClient 上其它平台的请求。
+            self.http.set_cookie_string(cookie, domain=".bilibili.com")
         self._mixin: Optional[str] = None
         self._mixin_ts: float = 0.0
         self._init_cookies()
@@ -142,9 +160,11 @@ class BilibiliAdapter(BaseAdapter):
             return self._mixin
         js = self.http.get_json(NAV)
         wbi = ((js.get("data") or {}).get("wbi_img")) or {}
-        if not wbi.get("img_url"):
-            raise RuntimeError("bilibili nav 未返回 wbi_img，WBI 签名不可用")
-        self._mixin = mixin_key(_img_key(wbi["img_url"]), _img_key(wbi["sub_url"]))
+        img_url = wbi.get("img_url") or ""
+        sub_url = wbi.get("sub_url") or ""
+        if not img_url or not sub_url:
+            raise RuntimeError("bilibili nav 未返回完整 wbi_img（img_url/sub_url），WBI 签名不可用")
+        self._mixin = mixin_key(_img_key(img_url), _img_key(sub_url))
         self._mixin_ts = time.time()
         return self._mixin
 

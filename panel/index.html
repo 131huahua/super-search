@@ -344,7 +344,7 @@
               <p class="lede">酷安 · 小红书 · Linux.do · 抖音 · 微博 · 知乎 · B站 · X … 这里看平台状态、登录态与出口；搜索请走 MCP <code>super_community_search</code> 或 <code>POST /api/community/search</code>。</p>
             </div>
             <div class="hero-note">
-              <p>默认池（first）19 个 = 普通查询按意图自动带社区时默认使用的平台；全部 55 个包含 optional / experimental，需要显式点名。</p>
+              <p>社区 / 社交 / 视频平台统一从源目录读取；登录态、出口与启停都在下方状态表里维护。</p>
             </div>
           </div>
         </section>
@@ -360,7 +360,7 @@
               <span id="community-state" class="hint" role="status"></span>
             </div>
           </div>
-          <p class="hint">默认池（first）19 个是普通查询按意图自动带社区时默认使用的平台；「全部」= 55 个平台（含 optional / experimental，需显式点名）。启用/禁用与意图平台在「设置 → 社区」里改。</p>
+          <p class="hint">默认池（first）是普通查询按意图自动带社区时默认使用的平台；optional / experimental 需显式点名。启用/禁用与意图平台在「设置 → 社区」里改。</p>
           <div class="table-scroll">
             <table id="community-matrix">
               <thead>
@@ -437,12 +437,6 @@
             <input id="source-search" type="search" placeholder="筛选 id / 名称 / 能力…" autocomplete="off" aria-label="筛选源">
             <select id="source-kind" aria-label="按类型筛选">
               <option value="">全部类型</option>
-              <option value="web">web</option>
-              <option value="community">community</option>
-              <option value="social">social</option>
-              <option value="video">video</option>
-              <option value="qa">qa</option>
-              <option value="life">life</option>
             </select>
             <select id="source-tier" aria-label="按层级筛选">
               <option value="">全部层级</option>

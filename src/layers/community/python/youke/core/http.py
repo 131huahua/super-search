@@ -153,10 +153,16 @@ class HttpClient:
         self._host_headers[key] = merged
 
     def _merge_host_headers(self, url: str, headers: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
-        """按 URL 的 host 取出对应默认头，与请求级 headers 合并。"""
+        """按 URL 的 host 取出对应默认头，与请求级 headers 合并。
+
+        输入：完整 URL、请求级 headers（可为 None）；输出：合并后的 headers 或 None。
+        为什么按 key 长度升序：父域（bilibili.com）先铺底，子域（api.bilibili.com）
+        后覆盖，保证结果只取决于「谁更具体」而不是注册顺序。
+        """
         host = urlparse(url).hostname or ""
         merged: Dict[str, str] = {}
-        for key, hh in self._host_headers.items():
+        for key in sorted(self._host_headers, key=len):
+            hh = self._host_headers[key]
             if host == key or host.endswith("." + key):
                 merged.update(hh)
         if headers:
@@ -174,9 +180,12 @@ class HttpClient:
         json: Optional[Any] = None,
         headers: Optional[Dict[str, str]] = None,
         timeout: Optional[float] = None,
+        allow_redirects: bool = True,
     ) -> requests.Response:
         """真正发一次请求，含「最小间隔」节流。
 
+        输入：HTTP 方法、URL、查询/表单/JSON、请求级头、超时、是否跟随重定向；
+        输出：requests.Response；网络异常原样抛 requests.RequestException。
         锁只包住这一小段：多线程共享同一个 HttpClient 时不会串包、
         限速也不会被并发绕过；但重试的 sleep 在锁外，不会把别的线程堵死。
         """
@@ -185,16 +194,20 @@ class HttpClient:
                 wait = self.delay - (time.time() - self._last_at)
                 if wait > 0:
                     time.sleep(wait + random.uniform(0, self.delay * 0.3))
-            resp = self._session.request(
-                method,
-                url,
-                params=params,
-                data=data,
-                json=json,
-                headers=self._merge_host_headers(url, headers),
-                timeout=timeout or self.timeout,
-            )
-            self._last_at = time.time()
+            try:
+                resp = self._session.request(
+                    method,
+                    url,
+                    params=params,
+                    data=data,
+                    json=json,
+                    headers=self._merge_host_headers(url, headers),
+                    timeout=timeout or self.timeout,
+                    allow_redirects=allow_redirects,
+                )
+            finally:
+                # 失败请求也要记发送时间，否则重试时会绕过 delay 间隔立刻再打。
+                self._last_at = time.time()
             return resp
 
     def request(
@@ -208,13 +221,20 @@ class HttpClient:
         headers: Optional[Dict[str, str]] = None,
         timeout: Optional[float] = None,
         allow_status: tuple = (200,),
+        allow_redirects: bool = True,
     ) -> requests.Response:
+        """带重试与状态码校验的请求入口。
+
+        输入：方法、URL、请求参数、请求头、超时、可接受状态码、是否跟随重定向；
+        输出：requests.Response；非允许状态码或网络失败抛 HttpError。
+        """
         last_exc: Optional[Exception] = None
         for attempt in range(self.retries + 1):
             try:
                 resp = self._send(
                     method, url, params=params, data=data, json=json,
                     headers=headers, timeout=timeout,
+                    allow_redirects=allow_redirects,
                 )
                 # 429/503 是「服务端让你慢点」，优先按 Retry-After 睡，其次指数退避
                 if resp.status_code in (429, 503) and attempt < self.retries:

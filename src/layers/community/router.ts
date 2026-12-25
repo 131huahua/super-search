@@ -169,6 +169,8 @@ export function routeCommunityPlatforms(
   const topics = activeRules.map((r) => r.label);
   const overrides = opts.overrides ?? {};
   const limit = Math.max(1, opts.limit ?? 3);
+  // 是否有平台被查询词直接命中标签（不用主题词也能认出相关性）
+  let directTagHit = false;
 
   const scored = platforms.map((p) => {
     const ov = overrides[p.id] ?? {};
@@ -212,6 +214,7 @@ export function routeCommunityPlatforms(
     // 2) 查询词直接命中平台标签（未走主题词也加分）
     const directTags = tags.filter((t) => t.length >= 2 && text.includes(t.toLowerCase()));
     if (directTags.length > 0) {
+      directTagHit = true;
       score += 2 * directTags.length;
       reasons.push(`查询直接命中标签 ${directTags.join('/')}`);
     }
@@ -228,8 +231,10 @@ export function routeCommunityPlatforms(
     return { p, category, score, reasons };
   });
 
-  // 没有任何主题命中且没有直接标签命中：不做主题判断，按默认池/免登录兜底（由调用方决定是否用 fallback）
-  const matchedAny = scored.some((s) => s.score > 3);
+  // 没有任何主题命中且没有直接标签命中：不做主题判断，按默认池/免登录兜底（由调用方决定是否用 fallback）。
+  // 为什么不能用 score > 3 判断“是否命中”：tier=first + 免登录 + 中文地区的基础分就有 7 分，
+  // 必然大于 3，会让兜底原因永远落到“基础排序（未命中主题）”，且无法区分“真的没识别出意图”。
+  const matchedAny = activeRules.length > 0 || directTagHit;
   const ranked: RouteCandidate[] = [];
   for (const s of scored) {
     const loginMode = s.p.login_mode ?? 'none';
@@ -256,6 +261,12 @@ export function routeCommunityPlatforms(
     if (a.tier !== b.tier) return a.tier === 'first' ? -1 : 1;
     return a.id.localeCompare(b.id);
   });
+
+  // 未识别出任何主题、也没有直接标签命中：selected 明确为空，把是否使用默认池的决定交回调用方；
+  // 不拿分数阈值去猜，也避免把每个平台都标成 low_score 造成“筛选过但失败”的误导。
+  if (!matchedAny) {
+    return { topics, ranked, selected: [] };
+  }
 
   // 只选分数接近头部（≥ 最高分 45% 且至少 8 分）的平台，避免把只沾了「测评/生活消费」边的豆瓣/什么值得买塞进 VPS 查询
   const maxScore = ranked.reduce((m, c) => (c.skipped ? m : Math.max(m, c.score)), 0);

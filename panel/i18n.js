@@ -257,6 +257,7 @@
     '生活服务类型': 'Life service type',
     '服务': 'Service',
     '12306 查火车票': '12306 train tickets',
+    '12306 火车票': '12306 train tickets',
     '12306 中转换乘': '12306 transfers',
     '12306 起售时间': '12306 sale time',
     '12306 选车决策': '12306 decide',
@@ -441,6 +442,7 @@
     '状态还没加载成功，先刷新页面': 'Status not loaded yet; refresh the page',
     '状态还没加载成功，先填好 TOKEN 或刷新页面': 'Status not loaded yet; enter TOKEN or refresh the page',
     '权重必须是非负数且总和大于 0': 'Weights must be non-negative and sum to > 0',
+    '权重不能留空（不需要该项请填 0）': 'Weights cannot be blank (enter 0 if not needed)',
     '并发数必须是 1–8 的整数': 'Concurrency must be an integer 1–8',
     '保存中…': 'Saving…',
     '已保存并生效': 'Saved and active',
@@ -491,11 +493,11 @@
     '酷安 · 小红书 · Linux.do · 抖音 · 微博 · 知乎 · B站 · X … 这里看平台状态、登录态与出口；搜索请走 MCP':
       'Coolapk · Xiaohongshu · Linux.do · Douyin · Weibo · Zhihu · Bilibili · X … platform status, login mode and egress live here; search via MCP',
     '或': 'or',
-    '默认池（first）19 个 = 普通查询按意图自动带社区时默认使用的平台；全部 55 个包含 optional / experimental，需要显式点名。':
-      'Default pool (first) = 19 platforms used by intent-based community previews; all 55 include optional / experimental platforms that must be named explicitly.',
+    '社区 / 社交 / 视频平台统一从源目录读取；登录态、出口与启停都在下方状态表里维护。':
+      'Community / social / video platforms all come from the source catalog; sign-in state, egress and enablement are maintained in the table below.',
     '社区平台状态': 'Community platform status',
-    '默认池（first）19 个是普通查询按意图自动带社区时默认使用的平台；「全部」= 55 个平台（含 optional / experimental，需显式点名）。启用/禁用与意图平台在「设置 → 社区」里改。':
-      'Default pool (first) = 19 platforms used by intent-based community previews; all = 55 platforms (including optional / experimental, which must be named). Enable/disable and intent platforms live under Settings → Community.',
+    '默认池（first）是普通查询按意图自动带社区时默认使用的平台；optional / experimental 需显式点名。启用/禁用与意图平台在「设置 → 社区」里改。':
+      'Default pool (first) platforms are attached automatically by intent for ordinary queries; optional / experimental ones must be named explicitly. Enable/disable and intent platforms are configured under Settings → Community.',
     '平台': 'Platform',
     '出门服务，': 'Life services,',
     '看状态就够了。': 'status at a glance.',
@@ -613,9 +615,12 @@
   /** 动态插值文案的正则模板（按顺序匹配；输入整段 trimmed 文本，输出英文）。 */
   const EN_PATTERNS = [
     [/^请求超时（(\d+(?:\.\d+)?) 秒）$/, 'Request timed out ($1s)'],
+    [/^接口返回的不是有效 JSON（HTTP (\d+)）$/, 'API returned invalid JSON (HTTP $1)'],
     [/^代理 (.+)$/, 'Proxy $1'],
-    [/^(.+)次数上限（留空＝不设；0＝一次都不许打）$/, '$1 call cap (blank = no limit; 0 = never call)'],
-    [/^(.+) 次数上限$/, '$1 call cap'],
+    // 插值可能是界面中文（每日 · 次/日 / 12306 火车票）：先递归翻译再拼入英文模板，
+    // 否则整句看着是英文、中间嵌着一段中文
+    [/^(.+)次数上限（留空＝不设；0＝一次都不许打）$/, (_m, label) => `${translate(String(label), 'en').trim()} call cap (blank = no limit; 0 = never call)`],
+    [/^(.+) 次数上限$/, (_m, label) => `${translate(String(label), 'en').trim()} call cap`],
     [/^¥([\d.]+)\/次$/, '¥$1/call'],
     [/^日(.*) · 月(.*) · 总(.*)$/, 'Day $1 · Month $2 · Total $3'],
     [/^日限 (.+)$/, 'Daily cap $1'],
@@ -623,13 +628,18 @@
     [/^冷却 (\d+)s$/, 'Cooldown $1s'],
     [/^(\d+)ms · (\d+) 条$/, '$1ms · $2 results'],
     [/^本次记 ¥([\d.]+)$/, 'Charged ¥$1'],
-    [/^启用 (.+)$/, 'Enable $1'],
-    [/^全部启用 (.+) 及其 (\d+) 个子引擎$/, 'Enable $1 and all $2 sub-engines'],
-    [/^全部启用 (.+) 及其子引擎$/, 'Enable $1 and all sub-engines'],
+    [/^启用 (.+)$/, (_m, label) => `Enable ${translate(String(label), 'en').trim()}`],
+    [/^全部启用 (.+) 及其 (\d+) 个子引擎$/, (_m, label, n) => `Enable ${translate(String(label), 'en').trim()} and all ${n} sub-engines`],
+    [/^全部启用 (.+) 及其子引擎$/, (_m, label) => `Enable ${translate(String(label), 'en').trim()} and all sub-engines`],
     [/^部分启用：(\d+\/\d+)，点一下全部启用$/, 'Partially enabled: $1; click to enable all'],
     [/^已全部启用，点一下全部禁用$/, 'All enabled; click to disable all'],
     [/^全部禁用，点一下全部启用（含子引擎）$/, 'All disabled; click to enable all (including sub-engines)'],
+    [/^(.+) 的 key（(.+)）$/, '$1 key ($2)'],
     [/^(.+) 的 key$/, '$1 key'],
+    // 社区状态表下拉的 aria-label（如 xiaohongshu 主分类）
+    [/^(.+) 主分类$/, '$1 primary category'],
+    [/^(.+) 地区$/, '$1 region'],
+    [/^(.+) 出口$/, '$1 egress'],
     [/^子引擎 (\d+) · 管理 →$/, 'Sub-engines $1 · Manage →'],
     [/^直连 (.+?)　代理 (.+)$/, 'Direct $1 Proxy $2'],
     [/^出口模式：(.+)$/, 'Egress mode: $1'],
@@ -702,7 +712,6 @@
     [/^上次失败（(.+)）$/, 'Last failed ($1)'],
     [/^共 (\d+) 个平台 ｜ 默认池\(first\) (\d+) ｜ 可选\/实验 (\d+) ｜ 已启用 (\d+)$/, '$1 platforms | default pool (first) $2 | optional/experimental $3 | enabled $4'],
     [/^搜索 (\d+) 次 ｜ 降级 (\d+) ｜ 缓存命中 (\d+) ｜ 并发合并 (\d+) ｜ 已运行 (\d+) 分钟$/, 'Searches $1 | Degraded $2 | Cache hits $3 | Coalesced $4 | Uptime $5 min'],
-    [/^启用 (.+)$/, 'Enable $1'],
     [/^已禁用 (.+)$/, 'Disabled $1'],
     [/^已启用 (.+)$/, 'Enabled $1'],
     [/^打开登录页失败：(.+)$/, 'Failed to open sign-in page: $1'],

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +12,8 @@ import {
   resetPlugins,
 } from '../src/layers/registry.js';
 import { detectBrowserCapabilities } from '../src/layers/browser/index.js';
+import { renderWithSystemBrowser, validateBrowserRequest } from '../src/layers/browser/driver.js';
+import { openLoginPage } from '../src/layers/browser/login.js';
 import { buildSourceCatalog } from '../src/layers/catalog.js';
 import { COMMUNITY_SCRIPT_DEFAULT } from '../src/layers/community/index.js';
 import { COMMUNITY_PLATFORMS_FILE_DEFAULT as CATALOG_PLATFORMS } from '../src/layers/community/catalog.js';
@@ -113,4 +115,92 @@ describe('浏览器能力层', () => {
     expect(fakeEgo.ready).toBe(true);
     expect(fakeEgo.note).toContain('ego 浏览器能力可用');
   });
+
+  it('PATH 里的同名目录不算可执行文件，.cmd 垫片会被探测为 ego', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'browser-path-'));
+    temps.push(dir);
+    mkdirSync(join(dir, 'ego-browser.exe'));
+    const env = { USERPROFILE: 'C:/nobody', ProgramFiles: 'C:/nope', PATH: dir };
+    const bogus = detectBrowserCapabilities(env, 'win32');
+    expect(bogus.ego.available).toBe(false);
+
+    writeFileSync(join(dir, 'ego-browser.cmd'), '@echo off\r\n', 'utf8');
+    const found = detectBrowserCapabilities(env, 'win32');
+    expect(found.ego.available).toBe(true);
+    expect(found.ego.executable).toBe(join(dir, 'ego-browser.cmd'));
+  });
+
+  it('renderWithSystemBrowser 在启动浏览器前拒绝内网/回环与非法协议地址（SSRF 守卫）', async () => {
+    await expect(
+      renderWithSystemBrowser({ url: 'http://127.0.0.1:8787/api/status' }),
+    ).rejects.toThrow(/拒绝访问内网地址/);
+    await expect(
+      renderWithSystemBrowser({ url: 'http://169.254.169.254/latest/meta-data/' }),
+    ).rejects.toThrow(/拒绝访问内网地址/);
+    await expect(
+      renderWithSystemBrowser({ url: 'file:///C:/Windows/win.ini' }),
+    ).rejects.toThrow(/只允许 http\/https/);
+  });
+
+  it('浏览器请求守卫覆盖主文档、iframe 与子资源，只放行本地合成协议', async () => {
+    expect(await validateBrowserRequest('data:image/png;base64,AA==', false)).toEqual({ ok: true });
+    expect(await validateBrowserRequest('blob:https://example.com/abc', false)).toEqual({ ok: true });
+    expect(await validateBrowserRequest('about:blank', false)).toEqual({ ok: true });
+
+    const subLoopback = await validateBrowserRequest('http://127.0.0.1:8787/api/status', false);
+    expect(subLoopback.ok).toBe(false);
+    if (!subLoopback.ok) {
+      expect(subLoopback.fatal).toBe(false);
+      expect(subLoopback.error.message).toMatch(/拒绝访问内网地址/);
+    }
+    const iframeMetadata = await validateBrowserRequest('http://169.254.169.254/latest/meta-data/', false);
+    expect(iframeMetadata.ok).toBe(false);
+    if (!iframeMetadata.ok) {
+      expect(iframeMetadata.fatal).toBe(false);
+      expect(iframeMetadata.error.message).toMatch(/拒绝访问内网地址/);
+    }
+    const mainLoopback = await validateBrowserRequest('http://127.0.0.1:8787/', true);
+    expect(mainLoopback.ok).toBe(false);
+    if (!mainLoopback.ok) {
+      expect(mainLoopback.fatal).toBe(true);
+    }
+    const localFile = await validateBrowserRequest('file:///C:/Windows/win.ini', false);
+    expect(localFile.ok).toBe(false);
+    if (!localFile.ok) {
+      expect(localFile.fatal).toBe(false);
+      expect(localFile.error.message).toMatch(/只允许 http\/https/);
+    }
+    const invalid = await validateBrowserRequest('not a url', false);
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error.message).toMatch(/无效 URL/);
+  });
+
+  it('openLoginPage 拒绝非 http(s) 登录地址，不启动任何浏览器', async () => {
+    const res = await openLoginPage('demo', 'file:///C:/Windows/system32/calc.exe');
+    expect(res).toEqual({ opened: false, via: null, error: '登录地址必须是 http(s) URL' });
+  });
+
+  it.skipIf(process.platform !== 'win32')(
+    'Windows 上 ego 为 .cmd 垫片时经 cmd /c 启动，并以 handoff 标记判定成功',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'browser-ego-'));
+      temps.push(dir);
+      const shim = join(dir, 'ego-browser.cmd');
+      // 脚本先读掉 stdin（避免父进程写 script 时撞 EPIPE），再输出成功标记
+      writeFileSync(
+        shim,
+        '@echo off\r\nfindstr "^" >nul\r\necho SUPER_SEARCH_LOGIN_HANDOFF\r\nexit /b 0\r\n',
+        'utf8',
+      );
+      const old = process.env.EGO_BROWSER_PATH;
+      process.env.EGO_BROWSER_PATH = shim;
+      try {
+        const res = await openLoginPage('demo', 'https://example.com/');
+        expect(res).toEqual({ opened: true, via: 'ego' });
+      } finally {
+        if (old === undefined) delete process.env.EGO_BROWSER_PATH;
+        else process.env.EGO_BROWSER_PATH = old;
+      }
+    },
+  );
 });

@@ -84,8 +84,12 @@ const MANIFEST_PLATFORM = z.object({
   // 阶段 3 分类/登录态/出口字段：旧注册表/夹具缺省时在下面的投影里补默认值
   login_mode: z.enum(['none', 'optional', 'required']).optional(),
   primary_category: z.string().optional(),
-  /** 多类别 + 领域权威度（0–1）；缺省时按 primary_category 1.0 兜底 */
-  categories: z.array(z.object({ name: z.string(), authority: z.number() })).optional(),
+  // 多类别 + 领域权威度（0–1）；缺省时按 primary_category 1.0 兜底
+  // 为什么限制 0–1：router 直接按 authority*10 计分，越界值（负值/超大值）会让单个平台
+  // 压过所有主题判断，这里与文档口径一致地拒掉。
+  categories: z
+    .array(z.object({ name: z.string(), authority: z.number().min(0).max(1) }))
+    .optional(),
   tags: z.array(z.string()).optional(),
   region: z.enum(['cn', 'global']).optional(),
   default_egress: z.enum(['cn', 'global']).optional(),

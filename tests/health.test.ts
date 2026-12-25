@@ -187,9 +187,26 @@ describe('从错误文本读恢复时间', () => {
     expect(parseResetFromText('boom')).toBeUndefined();
   });
 
+  it('更轻的失败不会把仍在冷却的更长期限缩短', () => {
+    const h = new HealthRegistry();
+    h.recordFailure('x', 'auth', '401 bad key'); // 60 分钟
+    h.recordFailure('x', 'transient', 'blip'); // 30 秒
+    // 单调不减：并发/连续失败期间 auth 结论不能被一次 transient 洗白
+    expect(h.snapshot('x').coolForMs).toBeGreaterThan(59 * 60_000);
+  });
+
   it('冷却按消息里的 reset 时间放宽（超过默认 60 分钟）', () => {
     const h = new HealthRegistry();
     h.recordFailure('x', 'quota', 'quota reset in 3 hours');
     expect(h.snapshot('x').coolForMs).toBeGreaterThan(2 * 3_600_000);
+  });
+
+  it('reset at 带时区偏移的时间戳按真实时刻算', () => {
+    const future = Date.now() + 2 * 3_600_000;
+    // 把未来时刻用 +08:00 表示：UTC 毫秒加 8 小时后抄 ISO 的日期时间部分
+    const asPlus8 = new Date(future + 8 * 3_600_000).toISOString().slice(0, 19);
+    const ms = parseResetFromText(`reset at ${asPlus8}+08:00`);
+    expect(ms).toBeDefined();
+    expect(Math.abs((ms ?? 0) - 2 * 3_600_000)).toBeLessThan(60_000);
   });
 });

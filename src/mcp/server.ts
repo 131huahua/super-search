@@ -717,7 +717,7 @@ export function createMcpServer(app: App): McpServer {
       outputSchema: SEARCH_OUTPUT,
       annotations: READ_ONLY_OPEN,
     },
-    async (args) => {
+    async (args, extra) => {
       const lang = args.lang === 'zh' || args.lang === 'en' ? args.lang : undefined;
       // time_range 写错时直接报错：静默忽略会让模型以为「最近 3 天」生效了
       const time = args.time_range ? parseTimeRange(args.time_range) : null;
@@ -812,14 +812,22 @@ export function createMcpServer(app: App): McpServer {
             })),
           };
         } else {
-          // 判断不出主题：才用设置里的兜底平台（intentPlatforms）
+          // 主题未识别、或命中的平台全被跳过（须登录/禁用/超限）时，才用设置里的兜底平台；
+          // 已识别出主题就保留 topics，文本块才不会误报成「未识别主题」
           previewPlatforms = (communityCfg.intentPlatforms ?? []).filter(
             (id) => !disabled.has(id) && loginModeById.get(id) !== 'required',
           );
-          communityRoute = { topics: [], selected: previewPlatforms, ranked: [] };
+          communityRoute = { topics: route.topics, selected: previewPlatforms, ranked: [] };
         }
         if (previewPlatforms.length > 0) {
+          // 25 秒兜底计时之外也要接住客户端断开（外层 signal），否则取消后子进程仍空跑
           const ac = new AbortController();
+          const outerSignal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+          const onOuterAbort = (): void => ac.abort();
+          if (outerSignal) {
+            if (outerSignal.aborted) ac.abort();
+            else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+          }
           const timer = setTimeout(() => ac.abort(), 25_000);
           try {
             communityPreview = await runCommunitySearch({
@@ -835,6 +843,7 @@ export function createMcpServer(app: App): McpServer {
             communityPreviewError = `按意图自动带社区未完成：${err instanceof Error ? err.message : String(err)}（可手动调 super_community_search）`;
           } finally {
             clearTimeout(timer);
+            outerSignal?.removeEventListener('abort', onOuterAbort);
           }
         }
       }

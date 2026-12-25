@@ -99,7 +99,13 @@
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || `HTTP ${res.status}`);
     }
-    return res.json();
+    // 2xx 但正文不是 JSON（代理错误页、被截断的响应）时给可读原因，
+    // 而不是把 SyntaxError 的 `Unexpected token <` 原样甩给界面
+    try {
+      return await res.json();
+    } catch {
+      throw new Error(`接口返回的不是有效 JSON（HTTP ${res.status}）`);
+    }
   }
 
   function dots(level) {
@@ -401,9 +407,14 @@
       const sink = el('textarea', { class: 'copy-sink' });
       sink.value = text;
       document.body.append(sink);
-      sink.select();
-      const ok = document.execCommand('copy');
-      sink.remove();
+      let ok = false;
+      try {
+        sink.select();
+        ok = Boolean(document.execCommand?.('copy'));
+      } finally {
+        // 无论 execCommand 是否抛错都要摘掉隐藏 textarea，否则会留在 body 里泄漏
+        sink.remove();
+      }
       return ok;
     }
   }
@@ -582,6 +593,8 @@
 
   function renderMatrix() {
     const tbody = $('#matrix tbody');
+    // 重建前清掉旧按钮的重绘闭包：下架/改名的 provider 不会把旧闭包留在 Map 里
+    painters.clear();
     const rows = [];
     if (!status) {
       tbody.replaceChildren();
@@ -649,10 +662,16 @@
   }
 
   function renderTop() {
-    const net = status.network;
+    // 面板文件是每次从磁盘读的，可能比正在跑的服务新：旧快照缺 network/policy/
+    // providers 时不能让整个 renderTop 抛 TypeError，否则后续矩阵与接入都不渲染
+    const net = status.network || {};
+    const netMode = status.networkMode || 'auto';
+    const policy = status.policy || {};
+    const budget = policy.budget || {};
+    const providers = status.providers || [];
     $('#network').replaceChildren(
       el('div', { text: `直连 ${net.direct ? '可达' : '不可达'}　代理 ${net.proxy ? '可达' : '不可达'}` }),
-      el('div', { text: `出口模式：${MODE_LABEL[status.networkMode] || status.networkMode}` }),
+      el('div', { text: `出口模式：${MODE_LABEL[netMode] || netMode}` }),
     );
 
     const browserCap = status.browser;
@@ -675,7 +694,7 @@
       const sys = (browserCap?.system || []).map((s) => s.name).join('/') || '无';
       ovNet.replaceChildren(
         el('div', { text: `直连 ${net.direct ? '可达' : '不可达'} ｜ 代理 ${net.proxy ? '可达' : '不可达'}` }),
-        el('div', { text: `出口模式：${MODE_LABEL[status.networkMode] || status.networkMode}` }),
+        el('div', { text: `出口模式：${MODE_LABEL[netMode] || netMode}` }),
         el('div', { text: `浏览器：ego ${browserCap?.ego?.available ? '✓' : '✗'} ｜ 系统 ${sys} ｜ ${browserCap?.ready ? '可用' : '不可用'}` }),
       );
     }
@@ -702,12 +721,11 @@
       const lifeEnabled = (status.life || []).filter((r) => r.enabled !== false).length;
       ovLedger.replaceChildren(
         el('div', { text: `本月 ¥${m.toFixed(3)}${lim > 0 ? ` / ¥${lim}` : '（不限额）'} ｜ 今日 ¥${(Number(status.spentToday) || 0).toFixed(3)} ｜ 累计 ¥${(Number(status.spentTotal) || 0).toFixed(3)}` }),
-        el('div', { text: `付费闸门：${status.budgetExhausted ? '已断' : '正常'} ｜ 策略 ${POLICY_LABEL[status.policy?.mode] || status.policy?.mode}` }),
+        el('div', { text: `付费闸门：${status.budgetExhausted ? '已断' : '正常'} ｜ 策略 ${POLICY_LABEL[policy.mode] || policy.mode || '—'}` }),
         el('div', { text: `社区禁用 ${communityDisabled} 个 ｜ 生活服务启用 ${lifeEnabled}/${(status.life || []).length}` }),
       );
     }
 
-    const budget = status.policy.budget;
     const spentMonth = Number(status.spentMonth) || 0;
     const spentTotal = Number(status.spentTotal) || 0;
     const spentToday = Number(status.spentToday) || 0;
@@ -743,8 +761,8 @@
 
     $('#meta').textContent =
       `直连${net.direct ? '✓' : '✗'} 代理${net.proxy ? '✓' : '✗'} ｜ ` +
-      `${status.providers.filter((p) => p.enabled).length}/${status.providers.length} 引擎启用 ｜ ` +
-      `${POLICY_LABEL[status.policy.mode] || status.policy.mode}`;
+      `${providers.filter((p) => p.enabled).length}/${providers.length} 引擎启用 ｜ ` +
+      `${POLICY_LABEL[policy.mode] || policy.mode || '—'}`;
     const heroMcp = $('#hero-mcp');
     if (heroMcp && status.endpoint) heroMcp.textContent = status.endpoint.url || '—';
 
@@ -763,22 +781,23 @@
     // policy 与 network 分开判断：只改了其中一段时，另一段仍应跟随服务端更新
     if (!dirtyPolicy) {
       document.querySelectorAll('input[name="policy"]').forEach((r) => {
-        r.checked = r.value === status.policy.mode;
+        r.checked = r.value === policy.mode;
       });
     }
     // 光标还在框里时不要覆盖：搜一次就会整页刷新状态，
-    // 用户刚敲的数字会被打回服务端那份旧值
+    // 用户刚敲的数字会被打回服务端那份旧值。
+    // 缺字段时写空串而不是 0：否则下一次保存会把 0 当成用户设置限额提交
     const monthlyInput = $('#monthly-cny');
     if (!dirtyPolicy && document.activeElement !== monthlyInput) {
-      monthlyInput.value = budget.monthlyCny;
+      monthlyInput.value = budget.monthlyCny ?? '';
     }
     const totalInput = $('#total-cny');
     if (!dirtyPolicy && document.activeElement !== totalInput) {
-      totalInput.value = budget.totalCny;
+      totalInput.value = budget.totalCny ?? '';
     }
-    if (!dirtyNetwork) $('#net-mode').value = status.networkMode;
+    if (!dirtyNetwork) $('#net-mode').value = netMode;
     const proxyMaster = $('#proxy-master');
-    if (proxyMaster && !dirtyNetwork) proxyMaster.checked = status.networkMode !== 'direct-only';
+    if (proxyMaster && !dirtyNetwork) proxyMaster.checked = netMode !== 'direct-only';
     renderPrefs();
     renderOverviewStats();
   }
@@ -806,7 +825,10 @@
    */
   function readSelectValue(sel) {
     if (!sel) return '';
-    if (typeof sel.value === 'string' && sel.value) return sel.value;
+    // 空字符串也是合法选项值（全部类型 / 自动语言）；不能用真假判断，
+    // 否则选了空值选项会回退去读可能过期的 option[selected]。
+    // linkedom 未选中时返回 undefined，才需要走下面的属性回退。
+    if (typeof sel.value === 'string') return sel.value;
     const chosen = sel.querySelector('option[selected]') || sel.querySelector('option');
     return chosen?.getAttribute('value') || '';
   }
@@ -929,6 +951,13 @@
     const stateNode = $('#prefs-save-state');
     if (!status) {
       if (stateNode) stateNode.textContent = '状态还没加载成功，先刷新页面';
+      return false;
+    }
+    const weightFields = ['#w-rank', '#w-consensus', '#w-trust', '#w-freshness'];
+    // 留空时 Number('') 会变成 0：必须显式拒绝，否则用户清空一格再保存
+    // 会静默把该权重归零，而不是报错
+    if (weightFields.some((sel) => $(sel).value.trim() === '')) {
+      if (stateNode) stateNode.textContent = '权重不能留空（不需要该项请填 0）';
       return false;
     }
     const weights = {
@@ -1069,7 +1098,8 @@
           'tr',
           {},
           el('td', { class: 'num', text: time }),
-          el('td', { text: item.query }),
+          // 查询词是外部/用户数据，标 no-i18n 避免恰好叫 rank/score 时被 ZH_FIX 改名
+          el('td', { 'data-no-i18n': '', text: item.query }),
           el('td', { class: 'num', text: item.lang }),
           el('td', { class: 'num', text: item.used.join(',') || '—' }),
           el('td', { class: 'num', text: item.skipped.map((s) => s.id).join(',') || '—' }),
@@ -1947,7 +1977,8 @@
             : el('span', { text: item.url });
           const itemEl = el(
             'div',
-            { class: 'community-item' },
+            // 社区帖标题/摘要/作者来自外部平台，整棵子树不参与界面翻译
+            { class: 'community-item', 'data-no-i18n': '' },
             el('div', { class: 'c-title' }, titleNode),
             el('div', { class: 'c-url' }, urlNode),
             item.snippet ? el('div', { class: 'c-snippet', text: item.snippet }) : null,
@@ -2189,8 +2220,8 @@
       const raw = $(sel).value.trim();
       return raw === '' ? fallback : Number(raw);
     };
-    const monthlyCny = readCny('#monthly-cny', status.policy.budget.monthlyCny);
-    const totalCny = readCny('#total-cny', status.policy.budget.totalCny);
+    const monthlyCny = readCny('#monthly-cny', status.policy?.budget?.monthlyCny);
+    const totalCny = readCny('#total-cny', status.policy?.budget?.totalCny);
 
     // 只有用户真的改过这些控件才提交：status 是快照，长时间不刷新时
     // 整份回写会用旧值覆盖别人（另一个标签页 / 手工编辑）刚改的内容
@@ -2199,8 +2230,8 @@
     const policyPatch = () => {
       const checked = document.querySelector('input[name="policy"]:checked');
       return {
-        // status 未就绪时 radio 可能全未选中，回落到服务端当前值
-        mode: checked ? checked.value : status.policy.mode,
+        // status 未就绪时 radio 可能全未选中，回落到服务端当前值（缺失则交给服务端保留）
+        mode: checked ? checked.value : status.policy?.mode,
         budget: { monthlyCny, totalCny },
       };
     };
@@ -2495,7 +2526,9 @@
       else if (row.health && row.health.lastError) {
         stateNode = el('span', { class: 'state-bad', text: `上次失败（${row.health.lastError.kind}）`, title: row.health.lastError.message || '' });
       } else stateNode = el('span', { class: 'num', text: '正常' });
-      const toggle = el('input', { type: 'checkbox', 'aria-label': `启用 ${row.label}`, checked: enabled ? '' : null });
+      // 只设 property：传 checked: null 到 setAttribute 会写成字符串 "null"，
+      // 布尔属性照样算「有 checked」；渲染时还可能留下错误的 outerHTML
+      const toggle = el('input', { type: 'checkbox', 'aria-label': `启用 ${row.label}` });
       toggle.checked = enabled;
       toggle.addEventListener('change', (e) => {
         const box = pending.providers[row.id] || (pending.providers[row.id] = {});

@@ -9,7 +9,7 @@
  *         打开社区前先检测，没有能力时给出明确中文原因，而不是运行到一半才报错。
  */
 
-import { existsSync } from 'node:fs';
+import { accessSync, constants as fsConstants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -26,13 +26,33 @@ export interface BrowserCapabilities {
   note: string;
 }
 
-/** 在 PATH 里找第一个存在的可执行文件（不执行，只看文件是否存在）。 */
-function findInPath(names: string[], env: NodeJS.ProcessEnv): string | null {
+/**
+ * 判断路径是不是可执行文件（而不是同名目录或 POSIX 上没 +x 的占位文件）。
+ * 输入：路径与平台；输出：true 表示可当作可执行文件启动。
+ * 为什么不能只看 existsSync：PATH 目录里同名目录/无执行位文件会让能力探测误报 ready；
+ *     Windows 没有执行位，普通文件即可（.cmd/.bat 由 login.ts 决定经 cmd 包装启动）。
+ */
+function isExecutableFile(path: string, platform: NodeJS.Platform): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    if (platform !== 'win32') accessSync(path, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 在 PATH 里找第一个存在的可执行文件（不执行，只查文件类型与执行权限）。 */
+function findInPath(
+  names: string[],
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
   const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
   for (const name of names) {
     for (const dir of dirs) {
       const candidate = join(dir, name);
-      if (existsSync(candidate)) return candidate;
+      if (isExecutableFile(candidate, platform)) return candidate;
     }
   }
   return null;
@@ -79,20 +99,20 @@ export function detectBrowserCapabilities(
   }
   let egoExecutable: string | null = null;
   for (const c of candidates) {
-    if (existsSync(c)) {
+    if (isExecutableFile(c, platform)) {
       egoExecutable = c;
       break;
     }
   }
   if (!egoExecutable) {
     const names = platform === 'win32' ? ['ego-browser.exe', 'ego-browser.cmd', 'ego-browser'] : ['ego-browser'];
-    egoExecutable = findInPath(names, env);
+    egoExecutable = findInPath(names, env, platform);
     if (egoExecutable) egoChecked.push(`PATH:${egoExecutable}`);
   }
 
   const system: Array<{ name: string; executable: string }> = [];
   const addSystem = (name: string, executable: string): void => {
-    if (existsSync(executable)) system.push({ name, executable });
+    if (isExecutableFile(executable, platform)) system.push({ name, executable });
   };
   if (platform === 'win32') {
     addSystem('Chrome', join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'));
@@ -111,7 +131,7 @@ export function detectBrowserCapabilities(
       ['Chromium', 'chromium-browser'],
       ['Edge', 'microsoft-edge'],
     ] as const) {
-      const found = findInPath([cmd], env);
+      const found = findInPath([cmd], env, platform);
       if (found) system.push({ name, executable: found });
     }
   }

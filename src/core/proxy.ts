@@ -2,6 +2,7 @@ import { Agent, ProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici
 import type { Egress } from './route.js';
 import type { HttpFn, HttpInit, HttpResponse } from '../layers/web/providers/types.js';
 import { ProviderError } from './errors.js';
+import { redactProxyUrl } from './network.js';
 
 const agents = new Map<string, Dispatcher>();
 
@@ -40,10 +41,11 @@ export function dispatcherFor(egress: Egress, proxyUrl: string): Dispatcher {
     try {
       parsed = new URL(url);
     } catch {
-      throw new ProviderError('bad_request', `代理地址非法：${url}`);
+      // 代理 URL 可能带 user:pass；message 会进 warnings / HTTP 响应 / 状态页
+      throw new ProviderError('bad_request', `代理地址非法：${redactProxyUrl(url)}`);
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new ProviderError('bad_request', `代理只支持 http/https：${url}`);
+      throw new ProviderError('bad_request', `代理只支持 http/https：${redactProxyUrl(url)}`);
     }
     created = new ProxyAgent({ uri: url });
   } else {
@@ -127,23 +129,29 @@ export function makeHttp(
     // 上游不回包时这次 MCP 调用会永久挂住
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    const request = {
-      method: init.method ?? 'GET',
-      headers: init.headers,
-      body: init.body,
-      dispatcher,
-      signal,
-      // manual 而不是 follow：undici 只在跨源跳转时剥掉 Authorization / Cookie，
-      // 各家引擎用的却是 x-api-key / x-subscription-token 这类自定义头，会被原样转发
-      redirect: 'manual' as const,
-    };
+    // 方法/头/body 会随 303 跳转改写，所以单独持有可变副本；
+    // 不能直接改调用方传入的 init.headers 对象
+    let method = init.method ?? 'GET';
+    let body = init.body;
+    let headers = init.headers ? { ...init.headers } : undefined;
 
     let currentUrl = url;
     // 每一跳按目标地址选 dispatcher：provider 的 egress 是给远端引擎用的，
     // 打到 127.0.0.1 的本机服务必须直连（不走代理）
     const pickDispatcher = (target: string) =>
       isLoopbackUrl(target) ? dispatcherFor('cn', '') : dispatcher;
-    let res = await undiciFetch(currentUrl, { ...request, dispatcher: pickDispatcher(currentUrl) });
+    // 用当前生效的方法/头/body 发一跳；redirect=manual 是因为跨源跳转要手动拒绝，
+    // undici 只在跨源时剥 Authorization/Cookie，自定义凭证头会被原样带走
+    const fetchHop = (target: string) =>
+      undiciFetch(target, {
+        method,
+        ...(headers ? { headers } : {}),
+        ...(body !== undefined ? { body } : {}),
+        dispatcher: pickDispatcher(target),
+        signal,
+        redirect: 'manual' as const,
+      });
+    let res = await fetchHop(currentUrl);
 
     // 调用方要自己读 Location（例如还原搜狗/360 的 /link?url= 中间页）时不跟随跳转
     if (init.redirect === 'manual') return wrap(res, maxBytes);
@@ -164,8 +172,20 @@ export function makeHttp(
       }
 
       await res.body?.cancel().catch(() => {});
+      // 303 See Other 按 HTTP 语义下一跳必须是 GET 且不带 body；
+      // 继续原样重放 POST+body 到新地址既不符合规范，也可能重复触发计费/副作用
+      if (res.status === 303 && method !== 'GET' && method !== 'HEAD') {
+        method = 'GET';
+        body = undefined;
+        if (headers) {
+          for (const key of Object.keys(headers)) {
+            const lower = key.toLowerCase();
+            if (lower === 'content-length' || lower === 'content-type') delete headers[key];
+          }
+        }
+      }
       currentUrl = to.toString();
-      res = await undiciFetch(currentUrl, { ...request, dispatcher: pickDispatcher(currentUrl) });
+      res = await fetchHop(currentUrl);
     }
 
     if (res.status >= 300 && res.status < 400) {

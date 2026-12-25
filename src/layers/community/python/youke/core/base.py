@@ -103,11 +103,17 @@ class BaseAdapter:
              for it in api.iter_search("微信", pages=5, type="apk"):
                  print(it.title)
 
+        输入：关键词、最多翻几页、透传给适配器 search() 的额外参数（不能带 page）；
+        输出：逐条 yield 去重后的 Item；适配器自己抛的异常（登录墙、风控）原样冒泡。
+
         翻页游标的两种流派它都认：
-          * 酷安 /v6/search 用 lastItem=<上页末条 id>  -> 传 kw['last_item']
-          * 其余平台用 page=2,3,4...                  -> 自动 +1
-        平台自己抛的异常（登录墙、风控）原样冒泡，不吞。
+          * 酷安 /v6/search 用 page=1,2,3...            -> 每次显式传 page=i+1
+          * 带游标的平台返回 page.cursor / last_item    -> 下一页带上次游标
         """
+        # page 由本函数接管；调用方误传 page 时先剔除，否则下面显式 page=1
+        # 会触发 TypeError: got multiple values for keyword argument 'page'。
+        kw = dict(kw)
+        kw.pop("page", None)
         seen = set()
         cursor = kw.get("last_item")
         for i in range(max(1, pages)):

@@ -165,7 +165,15 @@ export function mergeResults(
       // 拿它去抬一条有旧日期的结果，就会把 2020 年的条目抬成「新鲜」
       if (result.publishedAt) {
         const incomingFreshness = freshnessScore(result.publishedAt);
-        if (incomingFreshness > existing.freshness) {
+        // 同为 7 天内时分数都饱和在 1；只比分数会冻住先到的旧日期，
+        // 所以分数相等时再按实际时间戳取更新的那份
+        const existingAt = existing.publishedAt ? Date.parse(existing.publishedAt) : NaN;
+        const incomingAt = Date.parse(result.publishedAt);
+        const newerOnTie =
+          incomingFreshness === existing.freshness &&
+          Number.isFinite(incomingAt) &&
+          (!Number.isFinite(existingAt) || incomingAt > existingAt);
+        if (incomingFreshness > existing.freshness || newerOnTie) {
           existing.freshness = incomingFreshness;
           existing.publishedAt = result.publishedAt;
         }
@@ -176,7 +184,9 @@ export function mergeResults(
         existing.publishedAt = result.publishedAt;
         existing.freshness = freshnessScore(result.publishedAt);
       }
-      if (!existing.title && title) existing.title = title;
+      // 同一 URL 的多个副本标题取更完整（更长）的那份，与摘要同一口径；
+      // 之前只在标题为空时补，先到的短标题会一直被冻结
+      if (title.length > existing.title.length) existing.title = title;
       // 元信息只补缺不覆盖：先到的作者/来源/推断日期与 URL 同源，后来的副本不一定更准
       if (!existing.author && meta.author) existing.author = meta.author;
       if (!existing.sourceName && meta.sourceName) existing.sourceName = meta.sourceName;

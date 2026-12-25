@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadCommunityCatalog } from '../src/layers/community/catalog.js';
 import { routeCommunityPlatforms } from '../src/layers/community/router.js';
@@ -46,17 +49,82 @@ describe('社区判断层（router）', () => {
 
     const none = routeCommunityPlatforms('随便看看', catalog.platforms, { limit: 4 });
     expect(none.topics).toEqual([]);
+    expect(none.selected).toEqual([]);
+    // 未识别主题时不标 low_score，reason 明确标成兜底，是否用默认池交给调用方决定
+    expect(none.ranked.every((c) => c.reasons.includes('兜底（未识别主题）'))).toBe(true);
+    expect(none.ranked.some((c) => c.skipped === 'low_score')).toBe(false);
   });
 
-  it('改平台分类/地区会改变判断结果（分类真的参与路由）', () => {
+  it('改平台分类/地区/出口会改变判断结果（分类真的参与路由，且不会重复计分）', () => {
     const base = routeCommunityPlatforms('路由器 推荐', catalog.platforms, { limit: 4 });
     expect(base.ranked[0]!.id).toBe('enshan');
+    const overrides = { enshan: { primary_category: '学术/论文' } };
     const overridden = routeCommunityPlatforms('路由器 推荐', catalog.platforms, {
       limit: 4,
-      overrides: { enshan: { primary_category: '学术/论文' } },
+      overrides,
     });
     const enshan = overridden.ranked.find((c) => c.id === 'enshan')!;
+    // 改主分类后应失去数码/硬件类别分，头部不再是 enshan，而不是只掉几分仍居首
+    expect(overridden.ranked[0]!.id).not.toBe('enshan');
     expect(enshan.score).toBeLessThan(base.ranked[0]!.score);
+    // server.ts 同时把 overrides 展开进 candidatePlatforms 又传 opts.overrides，不能二次计分/替换出错
+    const spread = catalog.platforms.map((p) =>
+      p.id === 'enshan' ? { ...p, primary_category: '学术/论文' } : p,
+    );
+    const twice = routeCommunityPlatforms('路由器 推荐', spread, { limit: 4, overrides });
+    expect(twice.ranked.find((c) => c.id === 'enshan')!.score).toBe(enshan.score);
+
+    // region 覆盖参与地区加分：xda 默认 global，覆盖成 cn 后对中文查询 +3
+    const regionBase = routeCommunityPlatforms('小米14 口碑怎么样', catalog.platforms, { limit: 4 });
+    const regionOverridden = routeCommunityPlatforms('小米14 口碑怎么样', catalog.platforms, {
+      limit: 4,
+      overrides: { xda: { region: 'cn' } },
+    });
+    expect(regionOverridden.ranked.find((c) => c.id === 'xda')!.score).toBe(
+      regionBase.ranked.find((c) => c.id === 'xda')!.score + 3,
+    );
+
+    // default_egress 覆盖参与 proxyOff 跳过判定：global 会被跳过，覆盖成 cn 后不再 proxy_off
+    const egressOff = routeCommunityPlatforms('小米14 口碑怎么样', catalog.platforms, {
+      limit: 4,
+      proxyOff: true,
+    });
+    expect(egressOff.ranked.find((c) => c.id === 'xda')?.skipped).toBe('proxy_off');
+    const egressOn = routeCommunityPlatforms('小米14 口碑怎么样', catalog.platforms, {
+      limit: 4,
+      proxyOff: true,
+      overrides: { xda: { default_egress: 'cn' } },
+    });
+    expect(egressOn.ranked.find((c) => c.id === 'xda')?.skipped).not.toBe('proxy_off');
+  });
+
+  it('权威度超出 0–1 的 platforms.json 条目被校验拒绝并记 warning', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'community-catalog-'));
+    try {
+      const file = join(dir, 'platforms.json');
+      writeFileSync(
+        file,
+        JSON.stringify({
+          platforms: [
+            {
+              id: 'bad',
+              name: 'Bad',
+              category: 'x',
+              domains: ['example.com'],
+              search: { method: 'site' },
+              read: { method: 'web_fetch' },
+              categories: [{ name: 'x', authority: 1.5 }],
+            },
+          ],
+        }),
+        'utf8',
+      );
+      const cat = loadCommunityCatalog(file);
+      expect(cat.platforms).toEqual([]);
+      expect(cat.warnings.join(' ')).toContain('authority');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

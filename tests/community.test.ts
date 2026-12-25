@@ -209,6 +209,27 @@ describe('runCommunitySearch 调用契约', () => {
     }
   });
 
+  it('平台 id 含逗号/空白/前导 - 时直接拒绝，不拼进子进程参数', async () => {
+    let called = false;
+    const fake = async (): Promise<string> => {
+      called = true;
+      return JSON.stringify(fixture());
+    };
+    await expect(
+      runCommunitySearch({ query: 'x', platforms: ['enshan,douyin'] }, fake),
+    ).rejects.toThrow(/非法平台 id（platforms）/);
+    await expect(
+      runCommunitySearch({ query: 'x', disabledPlatforms: ['weibo douyin'] }, fake),
+    ).rejects.toThrow(/非法平台 id（disabledPlatforms）/);
+    await expect(
+      runCommunitySearch({ query: 'x', platforms: ['--live'] }, fake),
+    ).rejects.toThrow(/非法平台 id（platforms）/);
+    await expect(
+      runCommunityTrending({ topic: 'AI', sources: ['v2ex,douyin'] }, fake),
+    ).rejects.toThrow(/非法平台 id（sources）/);
+    expect(called).toBe(false);
+  });
+
   it('全部平台失败但 stdout 是合法完整 JSON → 照常返回结果', async () => {
     const failed = fixture();
     failed.platforms.enshan!.ok = false;

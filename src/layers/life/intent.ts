@@ -47,15 +47,21 @@ function extractDate(text: string, now = new Date()): string | undefined {
   return undefined;
 }
 
-/** 清理抽出来的站点名：去掉句首客套与句尾「的」。输入原始片段；输出干净站点名（不合法返回空串）。 */
+/** 清理抽出来的站点名：去掉句首客套与查询动词以及句尾「的」。输入原始片段；输出干净站点名（不合法返回空串）。 */
 function cleanStation(raw: string): string {
   let s = raw
-    .replace(/^(?:帮我|帮忙|请|麻烦)?(?:查一下|查询|查|搜一下|搜索|搜|看看|看)?/, '')
     .replace(/[，。！？!?,.、\s]+$/g, '')
     .replace(/的$/g, '')
     .replace(/(?<=.{2})(?:火车站|站)$/g, '')
-    .replace(/^(?:从|由)/, '')
     .trim();
+  // 反复剥句首客套/动词，直到剥不动为止：一次只剥一个会留下「帮我看一下广州南」→「一下广州南」。
+  // 顺便把「从/由」一起循环掉；当前 12306 站表没有以这些单字开头的站名，不会误伤。
+  const prefix = /^(?:帮我|帮忙|请问|请|麻烦|我想|我要|想|要|我|查一下|查询|查|搜一下|搜索|搜|看看|看一下|看|从|由)/;
+  for (;;) {
+    const next = s.replace(prefix, '').trim();
+    if (next === s) break;
+    s = next;
+  }
   // 站点名通常 2–10 个汉字/字母数字；含动词或太长说明正则抓错了
   if (!s || s.length > 12 || /[，。！？,.]/.test(s)) return '';
   if (/^(今天|明天|后天|现在|我|你|他|这里|那里)$/.test(s)) return '';
@@ -67,7 +73,9 @@ function extractRoute(text: string, trigger: RegExp): { from: string; to: string
   const re = new RegExp(`(?:从)?([^，。！？\\s]{1,16}?)(?:到|去|至|→|->)([^，。！？\\s]{1,16}?)(?:${trigger.source})`);
   const m = text.match(re);
   if (!m) return null;
-  const from = cleanStation(m[1]!.replace(/^.*?(?:查一下|查询|查|搜一下|搜索|搜|看看|看)/, ''));
+  // 前缀统一交给 cleanStation 循环剥离；这里不要再做 ^.*?(?:...|看) 的贪婪替换，
+  // 否则会把以动词字开头的站名（如「查…」）截掉首字，或把「看」误当动词剥掉前面内容。
+  const from = cleanStation(m[1]!);
   const to = cleanStation(m[2]!);
   if (!from || !to) return null;
   return { from, to };

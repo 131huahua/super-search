@@ -79,7 +79,12 @@ function readSseJson(body: string): unknown {
       .join('\n');
     if (!payload) continue;
     try {
-      return JSON.parse(payload);
+      const parsed: unknown = JSON.parse(payload);
+      // 只接受真正的 JSON-RPC 响应帧（带 result 或 error）：多帧流里最后一条可能是
+      // 进度/心跳通知（只有 method），把它当响应会误报「匿名档没有返回内容」
+      if (parsed && typeof parsed === 'object' && ('result' in parsed || 'error' in parsed)) {
+        return parsed;
+      }
     } catch {
       // 这一帧不是 JSON，继续往前找
     }

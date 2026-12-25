@@ -61,11 +61,16 @@ export function makeFreeSearch(opts: FreeSearchOptions): Provider {
       warnUnsupported(q, ctx, { freshness: true });
       // 单引擎档钉死自己的子引擎：配置里写 engines 也不该让它偷偷扩回去
       const byLang = opts.engines.filter((e) => !q.lang || e.lang === 'both' || e.lang === q.lang);
-      const engineIds = opts.fixedEngine
+      const requested = opts.fixedEngine
         ? [opts.fixedEngine]
         : Array.isArray(ctx.config.engines)
-          ? (ctx.config.engines as string[]).map(String)
+          ? (ctx.config.engines as unknown[]).map(String)
           : (byLang.length > 0 ? byLang : opts.engines).map((e) => e.id);
+      // 配置里写错的引擎名不能静默变成「0 条结果」：未知 id 直接过滤并告警，
+      // 否则既不会被当成失败、也没任何提示，表面看就是引擎正常但没结果
+      const unknown = requested.filter((id) => !Object.hasOwn(FREE_ENGINES, id));
+      if (unknown.length > 0) ctx.warn?.(`未知的子引擎 ${unknown.join(' / ')}，已忽略`);
+      const engineIds = requested.filter((id) => Object.hasOwn(FREE_ENGINES, id));
       if (engineIds.length === 0) return [];
       const freshness = effectiveBucket(q);
       // 有浏览器能力（ego 或系统 Chrome/Edge）时给引擎一个渲染兜底：HTTP 被反爬拦时可改用真实页面

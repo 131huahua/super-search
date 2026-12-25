@@ -8,7 +8,9 @@ describe('结果清洗 clean.ts', () => {
     expect(decodeEntities('&#x4f60;&#22909;&quot;')).toBe('你好"');
     expect(cleanText(null)).toBe('');
     expect(cleanTitle('<em>标题</em>')).toBe('标题');
-    expect(cleanSnippet('摘要 &lt;tag&gt;')).toBe('摘要 <tag>');
+    // 先解实体再剥标签：编码后的标签不能以真标签形态留在「清洗后」的纯文本里
+    expect(cleanSnippet('摘要 &lt;tag&gt;')).toBe('摘要');
+    expect(cleanSnippet('摘要 &lt;img src=x onerror=alert(1)&gt;')).toBe('摘要');
   });
 
   it('超长文本按 maxChars 截断，尽量落在句末标点', () => {

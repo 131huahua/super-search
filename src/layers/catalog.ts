@@ -100,6 +100,8 @@ function webSourceFromRuntime(rt: {
     requiresKey?: boolean;
     keyless?: unknown;
     egress?: unknown;
+    /** 引擎声明的默认参与状态；单引擎档（如 FreeSearch 子引擎）默认关闭 */
+    defaultEnabled?: boolean;
   };
 }): SourceDescriptor {
   const p = rt.provider;
@@ -127,7 +129,9 @@ function webSourceFromRuntime(rt: {
     actions: { search: [{ method: 'provider', adapter: p.id, role: null }] },
     auth: p.requiresKey ? 'api_key' : 'none',
     needs_login: false,
-    default_enabled: true,
+    // default_enabled 跟引擎自己的默认启用声明走（defaultEnabled=false 的单引擎档
+    // 本来就要点名才用）；不是写死 true，否则会被误标成「默认池」
+    default_enabled: p.defaultEnabled ?? true,
     enabled: rt.enabled,
     source: 'web',
     notes: keyless ? '支持免 key 匿名额度' : null,

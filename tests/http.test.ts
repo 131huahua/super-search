@@ -178,6 +178,37 @@ describe('启动期安全守门', () => {
     }
   });
 
+  it('POST /api/search 拒绝非字符串 time_range/freshness，合法 time_range 透传 days', async () => {
+    const app = fakeApp('0.0.0.0', 'secret-token') as unknown as Record<string, unknown>;
+    let seen: Record<string, unknown> | null = null;
+    app.engine = {
+      search: async (req: Record<string, unknown>) => {
+        seen = req;
+        return { ok: true };
+      },
+    };
+    const server = await startHttpServer(app as never);
+    const port = (server.address() as AddressInfo).port;
+    const post = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/api/search`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer secret-token', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    try {
+      // 数组会被 String() 转成合法窗口，不先做类型判断就会静默生效
+      expect((await post({ query: 'x', time_range: ['1d'] })).status).toBe(400);
+      expect((await post({ query: 'x', time_range: 123 })).status).toBe(400);
+      expect((await post({ query: 'x', freshness: ['day'] })).status).toBe(400);
+
+      const ok = await post({ query: 'x', time_range: '3d' });
+      expect(ok.status).toBe(200);
+      expect(seen).toMatchObject({ days: 3 });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('非回环地址只要配了 token 就放行，且受保护路由真的校验 Authorization', async () => {
     // 必须真的用非回环地址，127.0.0.1 会走和上一条相同的分支，测不到 token 判定
     const server = await startHttpServer(fakeApp('0.0.0.0', 'secret-token'));

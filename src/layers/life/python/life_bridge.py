@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -168,6 +169,21 @@ def service_taxi(req: dict) -> dict:
     }
 
 
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """两点间球面直线距离（米）。输入两个 GCJ-02 纬度/经度；输出米数。
+
+    为什么缓存命中时要重算：缓存键按 0.001 度网格（约 100 米）共享，命中时本次
+    请求中心可能已在同网格内挪了位置；不重算就会把旧中心的 distance_m 当成新中心的。
+    高德 nearby 返回的 distance 本身就是中心点到 POI 的直线距离，口径一致。
+    """
+    radius = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlmb = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlmb / 2) ** 2
+    return 2 * radius * math.asin(min(1.0, math.sqrt(a)))
+
+
 def service_nearby(req: dict) -> dict:
     """附近搜索（内置 life_core.amap 高德周边 + db 缓存；不传坐标用手机最新定位）。"""
     from life_core import amap, db
@@ -197,13 +213,48 @@ def service_nearby(req: dict) -> dict:
     try:
         key = db.grid_key(lat, lon, radius, cat, keyword)
         cached = db.cache_get(key)
+        usable = None
         if cached:
-            result = json.loads(cached)
+            try:
+                candidate = json.loads(cached)
+            except ValueError:
+                candidate = None
+            if isinstance(candidate, dict):
+                cached_pois = candidate.get("pois") or []
+                cached_limit = candidate.get("limit")
+                # 缓存里存的是上一次请求按 limit 截断后的结果：只有上次请求的上限不小于
+                # 本次 limit（或旧缓存条数本身已够）时才复用，否则会把「上次只要 5 条」
+                # 误当成「总共只有 5 条」，大 limit 请求少返回。
+                enough = (cached_limit >= limit if isinstance(cached_limit, int)
+                          else len(cached_pois) >= limit)
+                if enough:
+                    usable = candidate
+        if usable is not None:
+            result = usable
             result["cached"] = True
             result["center_from"] = center_from
-            result["pois"] = (result.get("pois") or [])[:limit]
-            result["count"] = len(result["pois"])
-            pois = result["pois"]
+            raw_pois = result.get("pois") or []
+            cached_center = result.get("center") if isinstance(result.get("center"), dict) else None
+            # 同一网格内坐标命中缓存时，pois 里的 dist_m 是按首次请求中心算的；
+            # 中心变了就用每条 POI 自带的坐标按本次中心重算，避免距离与本次 center 矛盾。
+            if cached_center is not None:
+                try:
+                    center_changed = (
+                        abs(float(cached_center.get("lat")) - lat) > 1e-9
+                        or abs(float(cached_center.get("lon")) - lon) > 1e-9
+                    )
+                except (TypeError, ValueError):
+                    center_changed = False
+                if center_changed:
+                    for p in raw_pois:
+                        if p.get("lat") is not None and p.get("lon") is not None:
+                            p["dist_m"] = int(round(_haversine_m(
+                                lat, lon, float(p["lat"]), float(p["lon"])
+                            )))
+                    raw_pois.sort(key=lambda x: x.get("dist_m") or 0)
+            pois = raw_pois[:limit]
+            result["pois"] = pois
+            result["count"] = len(pois)
             was_cached = True
         else:
             pois = []
@@ -226,6 +277,7 @@ def service_nearby(req: dict) -> dict:
                         "radius": radius,
                         "cat": cat,
                         "keyword": keyword,
+                        "limit": limit,
                         "count": len(pois),
                         "pois": pois,
                     },
@@ -307,6 +359,10 @@ def service_location(req: dict) -> dict:
         if not res.get("ok"):
             return _fail("location", "amap", res.get("note") or "高德地理编码失败")
         data = res.get("data") or {}
+        # 高德成功返回但没给解析坐标时（字段缺失/异常结构）不能把 None 写进摘要和 items，
+        # 否则模型会当成有效坐标；明确按失败返回。
+        if not isinstance(data, dict) or data.get("lat") is None or data.get("lon") is None:
+            return _fail("location", "amap", "高德地理编码没有返回有效坐标")
         item = {
             "name": data.get("formatted_address") or address,
             "address": address,

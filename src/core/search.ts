@@ -18,7 +18,7 @@ import { keyFingerprint } from './health.js';
 import { redactedNetwork } from './network.js';
 import { mergeResults, type ProviderBatch } from './merge.js';
 import { makeHttp } from './proxy.js';
-import { isAbortError, ProviderError } from './errors.js';
+import { isAbortError, ProviderError, redactSecrets } from './errors.js';
 
 export interface SearchRequest {
   query: string;
@@ -101,12 +101,14 @@ function classify(err: unknown): { kind: ErrorKind; message: string; retryAfterM
   if (err instanceof ProviderError) {
     return {
       kind: err.kind,
-      message: err.message,
+      // 构造处已打码，这里再兜一层：旧对象/子类/手工篡改的 message 也能安全外发
+      message: redactSecrets(err.message),
       ...(err.retryAfterMs !== undefined ? { retryAfterMs: err.retryAfterMs } : {}),
     };
   }
   if (isAbortError(err)) return { kind: 'transient', message: 'timeout' };
-  const message = err instanceof Error ? err.message : String(err);
+  // 普通 Error 的 message 也可能带上游 JSON 片段或 URL 里的 key，进 warnings 前先打码
+  const message = redactSecrets(err instanceof Error ? err.message : String(err));
   return { kind: 'network', message };
 }
 
@@ -378,7 +380,7 @@ export class SearchEngine {
         } finally {
           if (reservedIds.has(p.id)) this.deps.ledger.settle(p.id, held);
           // 引擎自报的非致命问题（如某个子引擎不可用）也要让模型看见
-          for (const message of localWarnings) warnings.push(`${p.id}: ${message}`);
+          for (const message of localWarnings) warnings.push(`${p.id}: ${redactSecrets(message)}`);
         }
       }),
     );
@@ -554,7 +556,7 @@ export class SearchEngine {
         ms: Date.now() - startedAt,
         results: results.length,
         cost_cny: cost,
-        ...(warnings.length ? { message: warnings.join('；') } : {}),
+        ...(warnings.length ? { message: redactSecrets(warnings.join('；')) } : {}),
       };
     } catch (err) {
       const info = classify(err);

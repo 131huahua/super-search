@@ -46,22 +46,30 @@ def available() -> List[str]:
 
 
 def load(name: Optional[str] = None) -> List[str]:
-    """导入并注册实验性适配器。name 为 None 时全部加载。"""
+    """导入并注册实验性适配器。输入：平台名或 None（全部）；输出：当前已加载名单。
+
+    已失败过的模块不再每次重试/重复告警：导入失败通常是缺依赖或缺文件，
+    每次 open_adapter 都重新 __import__ 只会刷屏 warnings。
+    """
     targets = available() if name is None else ([name] if name in MODULES else [])
     if name is not None and name not in MODULES:
         raise KeyError("没有实验性平台 %r，可选：%s" % (name, available()))
+    newly_failed: Dict[str, str] = {}
     for n in targets:
-        if n in _loaded:
+        if n in _loaded or n in _failed:
             continue
         mod = MODULES[n]
         try:
             __import__("%s.%s" % (__name__, mod), fromlist=["*"])
             _loaded.append(n)
+            _failed.pop(n, None)
         except Exception as exc:  # noqa: BLE001
             _failed[n] = "%s: %s" % (type(exc).__name__, exc)
-    if _failed:
+            newly_failed[n] = _failed[n]
+    # 只对本轮新失败的模块告警，避免已失败项在后续 load() 里被反复提示。
+    if newly_failed:
         warnings.warn(
-            "youke.experimental: 未加载 %s" % _failed, RuntimeWarning, stacklevel=2
+            "youke.experimental: 未加载 %s" % newly_failed, RuntimeWarning, stacklevel=2
         )
     return list(_loaded)
 

@@ -191,6 +191,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * 校验将要拼进 argv 逗号列表的平台 id（platforms / disabledPlatforms / sources）。
+ * 输入：id 数组与字段名；输出：无（合法时），非法时抛带字段名的 Error。
+ * 为什么在函数边界再校验一次：MCP enum 与 HTTP 白名单只管住了显式请求参数，
+ *     配置里的 community.disabled 及未来直接调 runCommunitySearch 的代码不经过那两层；
+ *     id 含逗号会被 Python argparse 拆成多个平台，空白/换行/前导 - 会破坏参数或被当成选项。
+ */
+function assertCliPlatformIds(ids: readonly string[] | undefined, field: string): void {
+  for (const id of ids ?? []) {
+    if (
+      typeof id !== 'string' ||
+      !id ||
+      id.startsWith('-') ||
+      /[,\s\u0000-\u001f\u007f]/.test(id)
+    ) {
+      throw new Error(
+        `非法平台 id（${field}）：${JSON.stringify(id).slice(0, 80)}；不能为空、含逗号/空白/控制字符或以 - 开头`,
+      );
+    }
+  }
+}
+
+/**
  * 执行一次社区搜索。
  *
  * 输入：请求对象、可选的命令执行器（测试注入）。
@@ -201,6 +223,8 @@ export async function runCommunitySearch(
   req: CommunitySearchRequest,
   run: CommandRunner = defaultCommunityRunner,
 ): Promise<CommunitySearchResponse> {
+  assertCliPlatformIds(req.platforms, 'platforms');
+  assertCliPlatformIds(req.disabledPlatforms, 'disabledPlatforms');
   // 浏览器能力准入：要求浏览器搜索时（live 或 search_method=browser）必须有可用浏览器能力
   // （ego 优先；没有 ego 但有系统 Chrome/Edge 的无头 CDP 驱动也算可用——CI 上就是这种情况）；
   // 没有能力就明确拒绝，而不是让 Python 跑到一半才失败。
@@ -352,6 +376,7 @@ export async function runCommunityTrending(
   req: CommunityTrendingRequest,
   run: CommandRunner = defaultCommunityRunner,
 ): Promise<CommunityTrendingResponse> {
+  assertCliPlatformIds(req.sources, 'sources');
   const python = process.env.COMMUNITY_SEARCH_PYTHON || COMMUNITY_PYTHON_DEFAULT;
   const script = process.env.COMMUNITY_SEARCH_SCRIPT || COMMUNITY_SCRIPT_DEFAULT;
   const limit = req.limit ?? 10;

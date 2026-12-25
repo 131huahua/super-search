@@ -56,36 +56,6 @@ class AmapError(RuntimeError):
     """高德接口返回错误时抛这个，带 infocode 方便排查。"""
 
 
-_PLACEHOLDER_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
-
-
-def _resolve_env(placeholder: str) -> str:
-    """把 ${NAME} 解析成真值。
-
-    输入：${NAME} 形式的字符串
-    输出：环境变量的值；取不到返回空串
-
-    为什么还要翻注册表：MCP 服务是 Claude Code 的子进程，继承的是主进程启动那一刻的
-    环境。用 setx 写好用户变量之后，已经开着的客户端看不到新值——2026-11-24 迁移
-    websearch 那三把 key 时踩过，当时本项目 doctor 还报「未设置」，只能重开终端。
-    用户变量存在 HKCU\\Environment，直接读它，就不用为了一个 key 去重启客户端。
-    """
-    name = _PLACEHOLDER_RE.match(placeholder.strip()).group(1)
-    value = os.environ.get(name)
-    if value:
-        return value.strip()
-    if os.name == "nt":
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as k:
-                value = winreg.QueryValueEx(k, name)[0]
-                if value:
-                    return str(value).strip()
-        except OSError:
-            pass
-    return ""
-
-
 def _env_or_registry(name: str) -> str:
     """取一个凭据：先环境变量，再回退 HKCU\\Environment（Windows）。
 
@@ -171,7 +141,7 @@ _INFOCODE_HINT = {
 
 
 def _check(payload: dict, what: str) -> dict:
-    """统一检查高德的状态字段。
+    """统一检查高德 v3 的状态字段。
 
     输入：返回体、出错时说明用途的短词
     输出：原样返回 payload
@@ -185,6 +155,26 @@ def _check(payload: dict, what: str) -> dict:
         raise AmapError(
             f"高德{what}失败：{payload.get('info')} "
             f"(infocode={code}){tail}"
+        )
+    return payload
+
+
+def _check_v4(payload: dict, what: str) -> dict:
+    """统一检查高德 v4 的状态字段。
+
+    输入：返回体、出错时说明用途的短词
+    输出：原样返回 payload
+    为什么不复用 _check：v4 成功长这样 `{"errcode":0,"errmsg":"OK","data":...}`，
+    根本没有 status=1/infocode；继续用 v3 的检查会把正常结果当失败，
+    报出「高德...失败：None (infocode=)」。errcode 与 v3 的 infocode 同码表，可复用提示。
+    """
+    if str(payload.get("errcode")) != "0":
+        code = str(payload.get("errcode") or "")
+        hint = _INFOCODE_HINT.get(code)
+        tail = f" → {hint}" if hint else ""
+        raise AmapError(
+            f"高德{what}失败：{payload.get('errmsg') or payload.get('info') or ''} "
+            f"(errcode={code}){tail}"
         )
     return payload
 
@@ -269,6 +259,16 @@ def around(lon: float, lat: float, radius: int = 1000, cat: str = "all",
     return out
 
 
+def _hhmm_min(text: str) -> int:
+    """把 HH:MM 转成当天分钟数。输入时间串；输出分钟数。
+
+    为什么不用字符串比较：高德偶尔返回不带前导零的 "9:00-22:00"，
+    字符串比较会认为 "9:00" > "18:20"，把营业中的店判成已关门。
+    """
+    hour, minute = text.split(":", 1)
+    return int(hour) * 60 + int(minute)
+
+
 def _open_now(spec: str) -> bool | None:
     """按当前时刻判断此刻是否营业。
 
@@ -277,17 +277,20 @@ def _open_now(spec: str) -> bool | None:
     输出：True / False / None（没有营业时间，未知）
 
     为什么不用简单的字符串区间比较：跨零点的时段（烧烤摊 16:00-05:00）
-    起点大于终点，直接 `a <= now <= b` 恒为假，会把正在营业的宵夜店判成关门。
+    起点大于终点，直接 `a <= now <= b` 恒为假，会把正在营业的宵夜店判成关门；
+    且高德偶有 "9:00" 无前导零写法，所以统一拆成分钟数再比。
     为什么跨零点用「或」而不是「与」：那是两段不连续的区间，落在任一段内都算营业。
     """
     if not spec:
         return None
-    now = datetime.now().strftime("%H:%M")
+    now_dt = datetime.now()
+    now = now_dt.hour * 60 + now_dt.minute
     for start, end in re.findall(r"(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})", spec):
-        if start <= end:
-            if start <= now <= end:
+        start_min, end_min = _hhmm_min(start), _hhmm_min(end)
+        if start_min <= end_min:
+            if start_min <= now <= end_min:
                 return True
-        elif now >= start or now <= end:   # 跨零点
+        elif now >= start_min or now <= end_min:   # 跨零点
             return True
     return False
 
@@ -296,11 +299,16 @@ def _as_text(value) -> str:
     """高德有些字段成功时返回空数组 [] 而不是空字符串，统一成 str。
 
     输入：任意值
-    输出：字符串（空数组 → ""）
+    输出：字符串（空数组 / 结构化 dict 无 name 时 → ""）
+    为什么 dict 不直接 str：Python 字典 repr 会带单引号和花括号进模型上下文，
+    宁可当成无值；若 dict 带 name 字段则取它。
     """
     if isinstance(value, str):
         return value
-    if isinstance(value, list):
+    if isinstance(value, dict):
+        name = value.get("name")
+        return name if isinstance(name, str) else ""
+    if isinstance(value, (list, tuple)):
         return ""      # 高德用 [] 表示「没有」，直接 str([]) 会变成 "[]"
     return "" if value is None else str(value)
 
@@ -419,13 +427,15 @@ def route(origin: str, destination: str, mode: str = "walking",
             raise AmapError(f"不支持的出行方式：{mode}（可选 walking/driving/bicycling/transit）")
         path, wrapper = _ROUTE_ENDPOINTS[mode]
         _throttle()
-        payload = _check(
-            http_json(f"{AMAP_REST}{path}", {
-                "key": key, "origin": origin, "destination": destination,
-            }),
-            f"{mode} 路线规划",
-        )
-        paths = ((payload.get(wrapper) or {}).get("paths") or [])
+        raw = http_json(f"{AMAP_REST}{path}", {
+            "key": key, "origin": origin, "destination": destination,
+        })
+        # v4 bicycling 用 errcode/errmsg，v3 walking/driving 用 status/infocode；
+        # 混用检查器会把正常骑行路线当失败。
+        payload = _check_v4(raw, f"{mode} 路线规划") if mode == "bicycling" \
+            else _check(raw, f"{mode} 路线规划")
+        paths_body = payload.get(wrapper)
+        paths = (paths_body.get("paths") if isinstance(paths_body, dict) else None) or []
         if not paths:
             raise AmapError(f"高德没规划出 {mode} 路线")
         dist = paths[0].get("distance")

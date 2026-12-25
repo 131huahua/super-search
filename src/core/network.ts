@@ -71,6 +71,25 @@ export function redactedNetwork(net: NetworkState): NetworkState {
   return { ...net, proxies };
 }
 
+/**
+ * 可被 signal 打断的等待。
+ * 输入：毫秒数与可选 AbortSignal；输出：到点或 abort 时 resolve 的 Promise。
+ * 为什么不用 setTimeout 裸等：启动探活要能被 Ctrl-C 立刻打断，400ms 重试间隔
+ * 也该一起取消，否则 abort 之后还要白等一轮再退出。
+ */
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    if (signal) signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
 /** 单次失败可能只是握手抖动，重试一次再判死。 */
 async function reachable(
   url: string,
@@ -80,7 +99,8 @@ async function reachable(
 ): Promise<boolean> {
   if (await reachableOnce(url, dispatcher, timeoutMs, signal)) return true;
   if (signal?.aborted) return false;
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await abortableDelay(400, signal);
+  if (signal?.aborted) return false;
   return reachableOnce(url, dispatcher, timeoutMs, signal);
 }
 

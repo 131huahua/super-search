@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config/load.js';
+import { loadConfig, mergeConfig } from '../src/config/load.js';
 
 const dirs: string[] = [];
 
@@ -234,6 +234,42 @@ describe('FreeSearch 迁移（2026-12-25）', () => {
   });
 });
 
+
+describe('配置合并不走原型链', () => {
+  it('补丁里的 __proto__ / constructor / prototype 不会改结果原型或注入继承字段', () => {
+    const patch = JSON.parse(
+      '{"__proto__":{"polluted":true},"server":{"__proto__":{"port":9},"port":8799},"routing":{"secondaryPick":false}}',
+    ) as unknown;
+    const merged = mergeConfig(
+      { server: { port: 8787 }, routing: { secondaryPick: true } },
+      patch,
+    ) as { server: Record<string, unknown>; routing: { secondaryPick: boolean } };
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect('polluted' in merged).toBe(false);
+    expect(merged.server.port).toBe(8799);
+    expect('polluted' in merged.server).toBe(false);
+    expect(merged.server.polluted).toBeUndefined();
+    expect(merged.routing.secondaryPick).toBe(false);
+  });
+
+  it('磁盘配置里的 __proto__ 在加载时被忽略，不污染全局原型', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wsc-'));
+    dirs.push(dir);
+    const file = join(dir, 'config.json');
+    // 手写 JSON 字符串而不是 JSON.stringify 对象：后者不会生成 own 的 __proto__ 属性
+    writeFileSync(
+      file,
+      '{"__proto__":{"polluted":true},"server":{"__proto__":{"port":9},"port":"8799"}}',
+      'utf8',
+    );
+    const loaded = loadConfig(file);
+    expect(loaded.config.server.port).toBe(8799);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect('polluted' in loaded.config).toBe(false);
+    expect('polluted' in loaded.config.server).toBe(false);
+  });
+});
 
 describe('社区平台覆盖（community.overrides）', () => {
   it('保留合法的分类/地区/出口覆盖，丢弃非法字段', () => {

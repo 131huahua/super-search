@@ -1,7 +1,7 @@
 import { Agent, fetch as undiciFetch } from 'undici';
 import { assertSafeUrl, guardedLookup } from './guard.js';
 import { extractReadable } from './extract.js';
-import { singleParagraph, stripJinaPreamble } from './text.js';
+import { jinaTitle, singleParagraph, stripJinaPreamble } from './text.js';
 import { dispatcherFor } from '../../../core/proxy.js';
 import { isAbortError, ProviderError } from '../../../core/errors.js';
 import type { Egress, NetworkState } from '../../../core/route.js';
@@ -331,9 +331,12 @@ export async function fetchPage(rawUrl: string, opts: FetchOptions): Promise<Fet
     // 不剥的话那段元信息会让 Jina 在任何页面上都"更长"，比较失去意义
     const jinaBody = jina ? stripJinaPreamble(jina) : '';
     if (jinaBody.length > extracted.text.length) {
+      // 返回的是 Jina 抓到的正文，标题优先用它头里的 Title（SPA 壳页 <title> 常是
+      // 「加载中…」这类占位）；Jina 没给 Title 时再退回 Readability 抽到的标题
+      const title = (jina ? jinaTitle(jina) : undefined) ?? extracted.title;
       return {
         url: finalUrl,
-        ...(extracted.title ? { title: extracted.title } : {}),
+        ...(title ? { title } : {}),
         text:
           opts.mode === 'text'
             ? truncate(singleParagraph(jinaBody), opts.maxChars)

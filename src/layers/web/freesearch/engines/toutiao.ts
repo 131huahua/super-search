@@ -51,9 +51,14 @@ async function search(ctx: FreeEngineCtx): Promise<FreeHit[]> {
   const res = await ctx.http(url, { method: 'GET', headers: htmlHeaders('zh') });
   const html = await res.text();
   if (!res.ok) throw new ProviderError('network', `toutiao: HTTP ${res.status}`);
+  // 200 但空正文基本是反爬拦截页：不抛错的话会被当成「正常 0 命中」，既进不了子引擎冷却
+  // 也不会让上层看到失败，只能每次查询都白打一次
+  if (html.trim() === '') throw new ProviderError('rate_limit', 'toutiao: 返回空正文（可能被反爬拦截）');
   const hits = parseIsland(html, ctx.limit);
   if (hits.length > 0) return hits;
-  if (detectChallenge(html, CHALLENGE)) throw new ProviderError('rate_limit', 'toutiao: 命中验证页');
+  // 挑战页可能没有 article_url 岛；先判挑战再走通用兜底，避免从验证页里捞出一堆噪声锚点
+  const challenge = detectChallenge(html, CHALLENGE);
+  if (challenge) throw new ProviderError('rate_limit', `toutiao: 命中验证页（${challenge}）`);
   return parseGenericAnchors(html, { ignoreHosts: ['toutiao.com', 'zjurl.cn', 'bytedance.com', 'snssdk.com'], origin: 'https://so.toutiao.com', limit: ctx.limit });
 }
 
