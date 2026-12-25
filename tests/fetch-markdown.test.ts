@@ -152,7 +152,7 @@ describe('htmlToMarkdown（super_fetch markdown 模式）', () => {
     expect(mdCode).not.toContain('`\\<b\\>`');
   });
 
-  it('无表头表格不保留原始 HTML，单元格内容按纯文本表格行输出', () => {
+  it('无表头表格与 caption/colgroup/tfoot 变体不保留原始 HTML，单元格内容按纯文本表格行输出', () => {
     const md = htmlToMarkdown(
       '<table><tbody><tr><td onclick="alert(1)"><img src=x onerror=alert(1)></td><td>值</td></tr></tbody></table>',
       base,
@@ -162,6 +162,35 @@ describe('htmlToMarkdown（super_fetch markdown 模式）', () => {
     expect(md).not.toContain('onerror');
     expect(md).toContain('值');
     expect(md).toContain('|');
+
+    const variants = [
+      '<table><caption>标题</caption><colgroup><col></colgroup><tbody><tr><td onclick="x">单元格</td></tr></tbody></table>',
+      '<table><tfoot><tr><td onerror="x">表尾</td></tr></tfoot><tbody><tr><td>正文</td></tr></tbody></table>',
+      '<table><thead><tr><th>A</th></tr></thead><colgroup><col></colgroup><tbody><tr><td onclick="x">1</td></tr></tbody></table>',
+    ];
+    for (const html of variants) {
+      const out = htmlToMarkdown(html, base);
+      expect(out).not.toContain('<table');
+      expect(out).not.toContain('<caption');
+      expect(out).not.toContain('<colgroup');
+      expect(out).not.toContain('<tfoot');
+      expect(out).not.toContain('onclick');
+      expect(out).not.toContain('onerror');
+    }
+    expect(htmlToMarkdown(variants[2]!, base)).toContain('| A |');
+    expect(htmlToMarkdown(variants[2]!, base)).toContain('| --- |');
+  });
+
+  it('带表头表格仍输出 GFM 表格，且不保留单元格属性', () => {
+    const md = htmlToMarkdown(
+      '<table><thead><tr><th>名称</th><th>值</th></tr></thead><tbody><tr><td onclick="x">A</td><td onerror="y">1</td></tr></tbody></table>',
+      base,
+    );
+    expect(md).toContain('| 名称 | 值 |');
+    expect(md).toContain('| --- | --- |');
+    expect(md).toContain('| A | 1 |');
+    expect(md).not.toContain('onclick');
+    expect(md).not.toContain('onerror');
   });
 
   it('HTML 实体与中文正确解码，NBSP 归一为普通空格', () => {

@@ -60,23 +60,6 @@ function escapeLinkLabel(text: string): string {
 }
 
 /**
- * 判断表格是否带表头行（thead 或首行全是 th）。
- * 输入：table 节点；输出：true 表示 GFM 插件可以转成表格，false 走安全纯文本兜底。
- * 为什么需要：turndown-plugin-gfm 对无表头表格调用 keep() 输出原始 outerHTML，
- * 页面里的 onclick/onerror 等属性会原样进入 Markdown；改为返回已转换的子内容。
- */
-function hasTableHeading(node: unknown): boolean {
-  const table = node as unknown as {
-    rows?: ArrayLike<{ parentNode?: { nodeName?: string }; cells?: ArrayLike<{ nodeName?: string }> }>;
-  };
-  const firstRow = table.rows?.[0];
-  if (!firstRow) return false;
-  if (firstRow.parentNode?.nodeName?.toUpperCase() === 'THEAD') return true;
-  const cells = firstRow.cells ? Array.from(firstRow.cells) : [];
-  return cells.length > 0 && cells.every((c) => c.nodeName?.toUpperCase() === 'TH');
-}
-
-/**
  * 把 HTML 片段转成 Markdown（标题 / 列表 / 链接 / 图片 / 代码 / 表格）。
  * 输入：Readability 的 article.content 或任意 HTML 片段，以及已解析好的页面基准 URL；
  * 输出：规范化后的 Markdown 字符串（空输入返回空串）。
@@ -94,6 +77,9 @@ export function htmlToMarkdown(html: string, baseUrl: string): string {
     emDelimiter: '*',
     strongDelimiter: '**',
     linkStyle: 'inlined',
+    // 为什么禁用 keepReplacement 的 outerHTML 输出：页面可控元素的 onclick/onerror
+    // 等属性会原样进入 Markdown；兜底返回空串，宁可丢未知节点也不透传原始 HTML。
+    keepReplacement: () => '',
   });
 
   service.use(gfm);
@@ -105,11 +91,12 @@ export function htmlToMarkdown(html: string, baseUrl: string): string {
   const baseEscape = service.escape.bind(service);
   service.escape = (text: string): string => escapeUnescapedChars(baseEscape(text), '<>');
 
-  // 无表头表格不能走插件 keep() 输出 outerHTML（会带页面 onclick/onerror 属性）；
-  // 本规则比插件规则先匹配，返回已转换的单元格内容作为普通文本表格行。
-  service.addRule('safeTableWithoutHeading', {
-    filter: (node) => node.nodeName.toLowerCase() === 'table' && !hasTableHeading(node),
-    replacement: (content) => `\n\n${content.trim()}\n\n`,
+  // 全量表格兜底：比插件的 table 规则和 keep() 都先匹配，任何表格（含 caption/colgroup/
+  // tfoot 变体、无表头表格）都不会输出原始 outerHTML；子节点仍由插件的 tableRow/tableCell
+  // 规则生成管道分隔行（有表头时自动带对齐行），这里只负责包裹与去多余空行。
+  service.addRule('safeTable', {
+    filter: 'table',
+    replacement: (content) => `\n\n${content.replace('\n\n', '\n').trim()}\n\n`,
   });
 
   // 自定义链接规则：解析相对地址、限定 http(s)，非法 href 仅保留链接文字
