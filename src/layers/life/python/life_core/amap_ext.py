@@ -15,7 +15,7 @@ from . import amap
 
 
 def _wrap(fn, *args, **kwargs) -> dict:
-    """调 nearby_mcp 的函数并包成统一形状。输入函数与参数；输出 {ok,...}。"""
+    """调高德接口的函数并包成统一形状。输入函数与参数；输出 {ok,...}。"""
     try:
         return {"ok": True, "data": fn(*args, **kwargs), "source": "amap", "note": ""}
     except Exception as e:                      # 网络/key 问题都退成结构化错误

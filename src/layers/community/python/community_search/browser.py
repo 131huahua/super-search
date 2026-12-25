@@ -39,7 +39,7 @@ class BrowserError(RuntimeError):
 def _ego_candidates() -> tuple[str, ...]:
     """生成 ego-browser 候选路径。输入无；输出路径元组（按优先级）。
 
-    为什么不硬编码 C:\\Users\\zzy：换账号/换机器时含用户名的路径必然失效；
+    为什么不硬编码用户目录路径：换账号/换机器时含用户名的路径必然失效；
     用 Path.home() 与 ProgramFiles 环境变量拼。
     """
     home = Path.home()

@@ -17,3 +17,9 @@ __pycache__/
 *.bak
 *.bak-*
 config/config.backup*
+
+# 运行态账本/冷却（默认在 ~/.websearch，但防止从仓库根运行时误提交）
+usage.json
+cooldown.json
+reservations.*.json
+health.json

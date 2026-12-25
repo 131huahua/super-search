@@ -1248,7 +1248,7 @@ __all__ = ["query", "query_transfers", "sale_time", "decide", "resolve_station",
 
 
 if __name__ == "__main__":
-    # 直接跑一眼看效果：python -X utf8 nearby_mcp/train.py 北京南 上海虹桥 2026-12-06
+    # 直接跑一眼看效果：python -X utf8 src/layers/life/python/life_core/train.py 北京南 上海虹桥 2026-12-06
     argv = sys.argv[1:] or ["北京南", "上海虹桥", ""]
     result = query(*argv[:3])
     out = json.dumps(result, ensure_ascii=False, indent=2)

@@ -33,7 +33,7 @@ docs/总体大规划-社区搜索.md   总体规划
 - 查看全部源与工具链（不搜索）：`.venv\Scripts\python.exe search.py --list-platforms`（加 `--json` 给程序读）。
 - **全网热榜**：`search.py --trending [主题] [--limit N] [--platforms v2ex,hackernews,bilibili,toutiao,douyin,baidu] [--json]`；抓 V2EX 热门 / HN 首页 / B站热门 / 今日头条热榜 / 抖音热榜 / 百度热搜，并把不同平台的同一事件合并成「跨平台同频热点」（`topics`）。
 - **API 适配器**（免登录）：`juejin`（api.juejin.cn）、`github`（仓库+Issue/PR）、`arxiv`（Atom，正则解析避免 XXE）、`polymarket`（Gamma public-search），以及既有 `coolapk_youke` / `hackernews` / `stackexchange` / `level1techs`。
-- **Agent Skill**：`D:\searchhub\super-search\skills\super-search\SKILL.md`（已安装到 `~/.claude/skills/super-search/`），薄封装本网关的网页/社区搜索与热榜工作流；平台清单以 `super_sources` 为准，不写死在 skill 里。
+- **Agent Skill**：`skills/super-search/SKILL.md`（通常安装到 `~/.claude/skills/super-search/`），薄封装本网关的网页/社区搜索与热榜工作流；平台清单以 `super_sources` 为准，不写死在 skill 里。
 
 ## 阶段 3（2026-12-25）：分类、登录态、搜索方式、出口与清洗
 
@@ -44,7 +44,7 @@ docs/总体大规划-社区搜索.md   总体规划
 ## 安装
 
 ```powershell
-cd C:\Services\community-search
+cd <super-search 仓库根目录>
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```

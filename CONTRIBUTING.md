@@ -4,10 +4,10 @@
 
 ## 1. 写适配器
 
-新建 `src/providers/<id>.ts`：
+新建 `src/layers/web/providers/<id>.ts`：
 
 ```ts
-import { classifyHttp } from '../core/errors.js';
+import { classifyHttp } from '../../../core/errors.js';
 import { parseJson, toRanked } from './helpers.js';
 import { requireKey, type Provider } from './types.js';
 
@@ -62,7 +62,7 @@ export const myEngine: Provider = {
 
 ## 2. 注册
 
-在 `src/providers/registry.ts` 里加进 `REST_PROVIDERS` 数组。
+在 `src/layers/web/providers/registry.ts` 里加进 `REST_PROVIDERS` 数组。
 
 ## 3. 配置模板
 

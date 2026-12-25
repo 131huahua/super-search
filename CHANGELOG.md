@@ -48,7 +48,7 @@
 - FreeSearch 质量门控：垃圾域名过滤 + 查询词相关性门控（无交集批次按空结果）。
 - 线上配置加回 `freesearch-global-startpage.enabled=true` 与 `life.intentAuto=true`（备份 `~/.websearch/config.json.bak-20261225-allremaining`）。
 - 测试：Node `npm test` 31 文件 339 用例全过（较上轮 +6），Python `pytest` 74 passed；线上验证生活服务 4 个新服务、MCP `super_search` 自动带 life_preview、元信息字段与浏览器 CDP 驱动可用。
-- 旧目录（`C:\Services\websearch-hub`、`C:\Services\community-search`、`D:\searchhub\community-search`）：删除被自动权限拦截后用户决定**先保留**，继续作回滚与 pytest venv。
+- 旧仓库目录（原工作区与社区搜索目录）：删除被自动权限拦截后用户决定**先保留**，继续作回滚与 pytest venv。
 ### Added（2026-12-25 FreeSearch 补齐参考实现能力）
 
 - 新增 4 个免 key 引擎：`startpage`（取首页 sc token 后 POST /sp/search，支持中间表单跟提交与 Anubis 验证页识别）、`anysearch`（AnySearch 匿名 JSON API，过滤 Google 加密跳转链）、`toutiao`（解析 JSON 岛中的 article_url + title）、`wechat`（搜狗微信文章，解析公众号卡片；无浏览器 cookie 时回空正文按反爬处理，暂只注册单引擎档 `freesearch-cn-wechat` 默认关闭）。
@@ -72,14 +72,14 @@
 
 ### Changed（2026-12-25 生活服务内置化 / 单包分发）
 
-- 生活服务 Python 依赖整体内置到 `scripts/life_core/`（train/amap/amap_ext/db/didi/creds），`scripts/life_bridge.py` 不再引用 `C:\Services\hub` 或 `aiagent_work/nearby_mcp` 等仓库外个人路径；`package.json` 的 `files` 纳入桥接脚本与 life_core，分发一个包即可用。
+- 生活服务 Python 依赖整体内置到 `src/layers/life/python/life_core/`（train/amap/amap_ext/db/didi/creds），`src/layers/life/python/life_bridge.py` 不再引用仓库外个人路径；`package.json` 的 `files` 纳入桥接脚本与 life_core，分发一个包即可用。
 - 数据/凭据路径改为可配置：默认数据目录 `~/.websearch/life/`（可用 `SUPER_LIFE_DATA_DIR` / `SUPER_LIFE_LOCATION_DB` / `SUPER_LIFE_NEARBY_DB` / `SUPER_LIFE_STATION_CACHE`），高德 key 读 `AMAP_KEY` / `SUPER_LIFE_AMAP_KEY`（环境变量或 HKCU 用户变量），滴滴 key 读 `DIDI_MCP_KEY`；Python 默认走 PATH 的 `python`/`python3`（可用 `SUPER_LIFE_PYTHON` 或新增配置段 `life.pythonPath` 覆盖）。
 - 新增配置段 `life: { pythonPath, locationDb, nearbyDb, stationCache }`（默认全空，使用内置默认）；`config/config.example.json` 同步补全 routing/community/life 示例。
 
 ### Added（2026-12-25 阶段 4 生活服务源）
 
 - 新增 MCP 工具 `super_life` 与 `POST /api/life`：`service=train`（12306 火车票）、`taxi`（滴滴打车估价，只读）、`nearby`（高德附近周边，可传坐标或默认手机最新定位，复用 nearby.db 缓存）、`location`（当前定位/逆地理或地址转坐标）。
-- 新增 `scripts/life_bridge.py`（Python 桥接，复用 hub/sources 与 nearby_mcp 现有模块）与 `src/life/index.ts`（源注册表、参数校验、spawn 桥接、统一输出契约 `{service, ok, source, note, summary, items, meta}` 与文本格式化）。
+- 新增 `src/layers/life/python/life_bridge.py`（Python 桥接，复用内置生活服务模块）与 `src/layers/life/index.ts`（源注册表、参数校验、spawn 桥接、统一输出契约 `{service, ok, source, note, summary, items, meta}` 与文本格式化）。
 - 统一源目录新增第三类源 life（`life-train` / `life-taxi` / `life-nearby` / `life-location`），面板源目录支持 `life` 类型筛选与「生活」徽章。
 
 ### Added（2026-12-25 阶段 3 社区搜索治理）
@@ -99,7 +99,7 @@
 ### Changed（2026-12-24 改名 Super Search）
 
 - 网关对外名称改为 **Super Search**：npm 包名/CLI `super-search`，MCP server 名 `super-search`；MCP 工具全部加 `super_` 前缀：`web_search`→`super_search`、`web_fetch`→`super_fetch`、`search_status`→`super_status`、`list_sources`→`super_sources`、`community_search`→`super_community_search`、`community_trending`→`super_community_trending`。
-- 仓库迁到 `D:\searchhub\super-search`（与 `D:\searchhub\community-search` 同级）；社区层 Python/脚本默认路径改为相对仓库根的同级定位，不再写死 `C:\Services\community-search`。
+- 仓库目录迁到新的 `super-search` 工作区（与社区搜索目录同级）；社区层 Python/脚本默认路径改为相对仓库根的同级定位，不再写死旧绝对路径。
 - 计划任务改名 `SuperSearch` / `SuperSearch-Watchdog`；面板标题与接入片段、skill、hook、端口登记同步改名；`~\.websearch` 与 `WEBSEARCH_*` 保持不变。
 
 ### Fixed（2026-12-17 OCR 评审修复）

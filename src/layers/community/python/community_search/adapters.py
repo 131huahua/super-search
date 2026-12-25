@@ -486,7 +486,7 @@ def _github_token(force: bool = False) -> str | None:
     """取 GitHub token：优先环境变量 GITHUB_TOKEN / GH_TOKEN，其次本机 gh CLI 已登录凭据。
 
     输入 force 可清缓存重读；输出 token 字符串或 None。
-    为什么兜底 gh auth token：本机 gh 已登录账号 131huahua，避免再让用户把 token 抄进配置；
+    为什么兜底 gh auth token：复用本机 gh 已登录的账号，避免再让用户把 token 抄进配置；
       token 只留在进程内存与请求头里，不落日志/文档。
     """
     global _GH_TOKEN_CACHE

@@ -235,9 +235,11 @@ describe('生活服务内置化与打包（一个包）', () => {
     const { readFileSync, existsSync, readdirSync } = await import('node:fs');
     const { join } = await import('node:path');
     const { LIFE_PYTHON_DEFAULT, LIFE_BRIDGE_SCRIPT } = await import('../src/layers/life/index.js');
-    expect(LIFE_PYTHON_DEFAULT).not.toMatch(/Users|zzy/i);
+    expect(LIFE_PYTHON_DEFAULT).not.toMatch(/(?:[A-Za-z]:[\\/]|Users[\\/])/i);
     const bridge = readFileSync(LIFE_BRIDGE_SCRIPT, 'utf8');
-    expect(bridge).not.toMatch(/C:\\Services|C:\/Services|Users\\zzy|aiagent_work/);
+    // 守卫个人绝对路径：不写入具体用户名/目录名，只匹配盘符 Services 与 Users 形态
+    const personalPath = /[A-Za-z]:[\\/]Services|Users[\\/]/i;
+    expect(bridge).not.toMatch(personalPath);
     const coreDir = join(LIFE_BRIDGE_SCRIPT, '..', 'life_core');
     expect(existsSync(coreDir)).toBe(true);
     const names = readdirSync(coreDir);
@@ -246,7 +248,7 @@ describe('生活服务内置化与打包（一个包）', () => {
     }
     for (const name of names.filter((n) => n.endsWith('.py'))) {
       const src = readFileSync(join(coreDir, name), 'utf8');
-      expect(src, name).not.toMatch(/C:\\Services|C:\/Services|Users\\zzy|Users\/zzy|aiagent_work/);
+      expect(src, name).not.toMatch(personalPath);
     }
     // 打包清单必须带上桥接脚本与内置模块，否则 npm pack 出来的包跑不了生活服务
     // 内置 Python 现在位于 src/layers/life/python（src 整体在 npm 打包清单里）

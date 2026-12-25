@@ -6,7 +6,7 @@
         本仓库内置的 life_core（12306 train.py、高德 amap.py/amap_ext.py、滴滴 didi.py、定位 db.py），
         把结果归一化成统一的 {service, ok, source, note, summary, items, meta} 结构写到 stdout。
 输入：stdin JSON；输出：stdout JSON（UTF-8）；stderr 只写诊断信息。
-为什么全部内置：对外分发时只交付 Super Search 一个包，不依赖仓库外的个人 hub / nearby_mcp 目录，
+为什么全部内置：对外分发时只交付 Super Search 一个包，不依赖仓库外的个人服务目录，
         也不在源码里写死任何个人路径。数据位置与凭据通过环境变量配置：
         SUPER_LIFE_DATA_DIR / SUPER_LIFE_LOCATION_DB / SUPER_LIFE_NEARBY_DB / SUPER_LIFE_STATION_CACHE
         AMAP_KEY（或 SUPER_LIFE_AMAP_KEY） / DIDI_MCP_KEY / DIDI_MCP_URL。

@@ -23,6 +23,8 @@
   "files": [
     "dist",
     "src",
+    "!**/__pycache__",
+    "!**/*.pyc",
     "panel",
     "plugins",
     "config/config.example.json",
