@@ -28,6 +28,13 @@ import {
   loadCommunityPlatformIds,
 } from '../layers/community/catalog.js';
 import { detectCommunityIntent } from '../layers/community/intent.js';
+import { NEED_PARAM_VALUES, detectQueryNeed } from '../core/need.js';
+import {
+  summarizeVerifications,
+  verifyCitations,
+  type CitationVerification,
+  type CitationVerificationSummary,
+} from '../core/verify.js';
 import {
   LIFE_OUTPUT,
   LIFE_SERVICE_ID,
@@ -76,7 +83,21 @@ function egressText(egress: unknown): string {
  * score / 来源 / 逐条跳过原因这些排障信息放在 structuredContent 里——
  * 一份数据不要在两个地方各说一遍。
  */
-export function formatSearch(r: SearchResponse): string {
+export type SearchResultWithVerification = SearchResponse['results'][number] & {
+  verification?: CitationVerification;
+};
+
+export interface SearchCitationsSummary extends CitationVerificationSummary {
+  /** 因 drop_unverified=true 被丢弃的条数 */
+  dropped: number;
+}
+
+export type FormattableSearchResponse = Omit<SearchResponse, 'results'> & {
+  results: SearchResultWithVerification[];
+  citations?: SearchCitationsSummary;
+};
+
+export function formatSearch(r: FormattableSearchResponse): string {
   const parts = [
     `# ${r.query}`,
     `${r.results.length} 条`,
@@ -84,7 +105,16 @@ export function formatSearch(r: SearchResponse): string {
     `跳过 ${r.providers_skipped.length}`,
   ];
   if (r.cached) parts.push('缓存');
+  // 非事实类需求才显示，普通查询不加噪声；命中词放在 structuredContent 里
+  if (r.need && r.need.type !== 'fact') parts.push(`需求 ${r.need.label}`);
   const lines: string[] = [parts.join(' ｜ ')];
+  if (r.citations) {
+    const c = r.citations;
+    lines.push(
+      `引用核对：检查 ${c.checked} 条，通过 ${c.verified}，不符 ${c.mismatched}，` +
+        `抓取失败 ${c.unreachable}${c.dropped > 0 ? `，已丢弃 ${c.dropped}` : ''}`,
+    );
+  }
 
   if (r.degraded) lines.push(`⚠ 降级：${r.degraded_reasons.join(', ')}`);
   if (r.warnings.length > 0) {
@@ -109,6 +139,13 @@ export function formatSearch(r: SearchResponse): string {
       item.publishedAt ? `日期 ${item.publishedAt}` : '',
     ].filter(Boolean);
     if (metaBits.length > 0) bodyLines.push(`   ${metaBits.join(' ｜ ')}`);
+    if (item.verification) {
+      const v = item.verification;
+      const pct = `${Math.round(v.coverage * 100)}%`;
+      if (v.status === 'verified') bodyLines.push(`   核对 ✓ 摘要覆盖 ${pct}${v.via ? `（${v.via}）` : ''}`);
+      else if (v.status === 'mismatch') bodyLines.push(`   核对 ✗ 与原文不符（摘要覆盖 ${pct}）`);
+      else bodyLines.push(`   核对 ✗ 抓取失败${v.error ? `：${clip(v.error, 80)}` : ''}`);
+    }
     if (item.snippet) bodyLines.push(`   ${clip(item.snippet, SNIPPET_CHARS)}`);
     bodyLines.push('');
   });
@@ -399,6 +436,25 @@ const SEARCH_OUTPUT = {
   warnings: z.array(z.string()),
   cost_cny: z.number(),
   cached: z.boolean(),
+  /** 需求类型层结果：类型、命中词与生效权重来源 */
+  need: z
+    .object({
+      type: z.string(),
+      label: z.string(),
+      keywords: z.array(z.string()),
+      weights_source: z.string(),
+    })
+    .optional(),
+  /** 引用核对汇总（verify_citations=true 时出现） */
+  citations: z
+    .object({
+      checked: z.number(),
+      verified: z.number(),
+      mismatched: z.number(),
+      unreachable: z.number(),
+      dropped: z.number(),
+    })
+    .optional(),
   /** 按意图自动带出的社区速览（口碑/评价类查询且 community.intentAuto=true 时出现） */
   community_preview: z.object(COMMUNITY_OUTPUT).optional(),
   /** 按意图自动带社区失败/超时时的原因（不阻塞主搜索） */
@@ -434,6 +490,17 @@ const SEARCH_OUTPUT = {
       publishedAt: z.string().optional(),
       score: z.number(),
       sources: z.array(z.object({ provider: z.string(), rank: z.number() })),
+      verification: z
+        .object({
+          checked: z.boolean(),
+          status: z.string(),
+          matched: z.boolean(),
+          coverage: z.number(),
+          title_coverage: z.number(),
+          via: z.string().optional(),
+          error: z.string().optional(),
+        })
+        .optional(),
     }),
   ),
 };
@@ -640,10 +707,13 @@ export function createMcpServer(app: App): McpServer {
       title: 'Multi-engine web search',
       description:
         '多引擎聚合搜索：按查询语言选中文/英文引擎，按网络出口选直连/代理，结果做 URL 归一化、去重与共识加权后返回。' +
-        ' 口碑/评价/避坑类查询在开启 community.intentAuto 时会自动附带社区速览（community_preview）；' +
-        ' 查火车/附近/定位等明确句式在 life.intentAuto 开启时会自动附带生活服务速览（life_preview）。' +
+        ' 需求类型层（need）按关键词判定找工具/对比/排障/教程/学术/新闻等意图，决定默认融合权重与是否保留多个候选；' +
+        ' 口碑/评价/避坑及找轮子类查询在开启 community.intentAuto 时会自动附带社区速览（community_preview）；' +
+        ' 查火车/附近/定位等明确句式在 life.intentAuto 开启时会自动附带生活服务速览（life_preview）；' +
+        ' verify_citations=true 可对前几条结果回原文核对摘要。' +
         ' / Multi-engine search. Picks engines by query language and network egress, then normalizes, dedupes and fuses results.' +
-        ' Review/opinion queries may attach a community preview when community.intentAuto is enabled.',
+        ' A query-need layer adjusts default fusion weights; review/tool-seeking queries may attach a community preview;' +
+        ' optional verify_citations checks top results against source pages.',
       inputSchema: {
         query: z.string().min(1).describe('搜索词 / Search query'),
         lang: z
@@ -713,6 +783,32 @@ export function createMcpServer(app: App): McpServer {
           .array(z.string())
           .optional()
           .describe('排除这些域名 / Exclude these domains'),
+        need: z
+          .enum(NEED_PARAM_VALUES)
+          .optional()
+          .describe(
+            '需求类型：auto 自动判断，或 fact / news / recommend / compare / troubleshoot / howto / academic；' +
+              '影响默认融合权重（仅配置为默认 balanced 且未传 weight_preset/weights 时）与是否保留多个候选 / Query need type',
+          ),
+        verify_citations: z
+          .boolean()
+          .default(false)
+          .describe(
+            '可选后处理：抓取前 verify_max 条结果原文，核对摘要是否真出现在页面上；不通过标 mismatch（默认关闭）/ Verify top results against source pages',
+          ),
+        verify_max: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .default(5)
+          .describe('verify_citations 时最多核对前几条（1–10，默认 5）/ Max results to verify'),
+        drop_unverified: z
+          .boolean()
+          .default(false)
+          .describe(
+            '仅在 verify_citations=true 时生效：丢弃核对未通过（mismatch）或抓取失败（unreachable）的结果 / Drop results that fail verification',
+          ),
       },
       outputSchema: SEARCH_OUTPUT,
       annotations: READ_ONLY_OPEN,
@@ -744,6 +840,8 @@ export function createMcpServer(app: App): McpServer {
           opts: { ...lifeRunOptionsFromConfig(cfg), timeoutMs: 20_000 },
         }).catch((err: unknown) => lifeFail(service, err instanceof Error ? err.message : String(err)));
       }
+      // 需求层在 handler 里也判一次：决定是否附带社区速览（engine 内部返回的 need 也一样）
+      const needProfile = detectQueryNeed(args.query, args.need);
       const response = await app.engine.search({
         query: args.query,
         ...(lang ? { lang } : {}),
@@ -760,7 +858,35 @@ export function createMcpServer(app: App): McpServer {
         ...(args.max_providers !== undefined ? { maxProviders: args.max_providers } : {}),
         ...(args.weight_preset ? { weightPreset: args.weight_preset } : {}),
         ...(args.weights ? { weights: args.weights } : {}),
+        ...(args.need ? { need: args.need } : {}),
       });
+
+      // 可选后处理：引用回原文核对。放在主搜索与社区速览之外，失败只标 unreachable，不影响结果返回
+      let displayResults: SearchResultWithVerification[] = response.results;
+      let citations: SearchCitationsSummary | undefined;
+      if (args.verify_citations) {
+        const net = await app.network();
+        const baseFetch = app.fetchOptions(net);
+        const checked = await verifyCitations(response.results, {
+          max: args.verify_max,
+          fetchPage: async (url) => {
+            const page = await fetchPage(url, {
+              ...baseFetch,
+              // 核对只需要正文实词，text 模式最少噪声；单条 8 秒封顶，避免一条慢站拖住整次调用
+              mode: 'text',
+              maxChars: 12_000,
+              timeoutMs: Math.min(baseFetch.timeoutMs, 8_000),
+            });
+            return { ...(page.title ? { title: page.title } : {}), text: page.text, via: page.via };
+          },
+        });
+        const summary = summarizeVerifications(checked);
+        const kept = args.drop_unverified
+          ? checked.filter((item) => !item.verification || item.verification.status === 'verified')
+          : checked;
+        citations = { ...summary, dropped: checked.length - kept.length };
+        displayResults = kept;
+      }
 
       // 按意图自动带社区：只在关键词规则命中且配置开启时触发；失败/超时不阻塞主搜索
       let communityPreview: CommunitySearchResponse | undefined;
@@ -778,7 +904,10 @@ export function createMcpServer(app: App): McpServer {
         disabled: [],
       };
       const intent = detectCommunityIntent(args.query);
-      if (intent.matched && communityCfg.intentAuto !== false) {
+      // 找轮子/开源方案类查询（recommend + seekTools）即使没带「口碑/推荐」字样，
+      // 社区里的真实体验也比通用网页更值钱，所以一并触发社区速览
+      const needWantsCommunity = needProfile.type === 'recommend' && needProfile.seekTools;
+      if ((intent.matched || needWantsCommunity) && communityCfg.intentAuto !== false) {
         const disabled = new Set(communityCfg.disabled ?? []);
         // 自动速览是匿名调用（login=no）：必须登录的平台（如小红书）跳过，否则只会多一条「需要登录态」错误
         const loginModeById = new Map(
@@ -860,13 +989,20 @@ export function createMcpServer(app: App): McpServer {
           lifePreviewError = `按意图自动带生活服务未完成：${err instanceof Error ? err.message : String(err)}（可手动调 super_life）`;
         }
       }
-      const textParts = [formatSearch(response)];
+      const textParts = [
+        formatSearch({
+          ...response,
+          results: displayResults,
+          ...(citations ? { citations } : {}),
+        }),
+      ];
       if (communityRoute) textParts.push(formatCommunityRoute(communityRoute));
       if (communityPreview) textParts.push(formatCommunityPreview(communityPreview));
       else if (communityPreviewError) textParts.push(communityPreviewError);
       if (lifePreview) textParts.push(formatLife(lifePreview));
       else if (lifePreviewError) textParts.push(lifePreviewError);
-      const structured: Record<string, unknown> = { ...response };
+      const structured: Record<string, unknown> = { ...response, results: displayResults };
+      if (citations) structured.citations = citations;
       if (communityRoute) structured.community_route = communityRoute;
       if (communityPreview) structured.community_preview = communityPreview;
       if (communityPreviewError) structured.community_preview_error = communityPreviewError;

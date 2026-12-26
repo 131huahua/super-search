@@ -261,4 +261,24 @@ describe('mergeResults', () => {
     );
     expect(reversed[0]?.publishedAt).toBe(fresh.publishedAt);
   });
+
+  it('keepAlternatives 保留跨站近重复候选，同站相同标题仍合并', () => {
+    const title = 'Open Source Note Taking App';
+    const crossSite = [
+      batch('exa', 0.8, [r('https://a.example/list', 0, 'same summary text', title)]),
+      batch('tavily', 0.8, [r('https://b.example/list', 0, 'same summary text', title)]),
+    ];
+    const normal = mergeResults(crossSite, W, 5);
+    expect(normal).toHaveLength(1);
+
+    const kept = mergeResults(crossSite, W, 5, { keepAlternatives: true });
+    expect(kept).toHaveLength(2);
+
+    const sameSite = [
+      batch('exa', 0.8, [r('https://a.example/list', 0, 'same summary text', title)]),
+      batch('tavily', 0.8, [r('https://a.example/list-2', 0, 'same summary text', title)]),
+    ];
+    const stillMerged = mergeResults(sameSite, W, 5, { keepAlternatives: true });
+    expect(stillMerged).toHaveLength(1);
+  });
 });

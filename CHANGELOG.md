@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Added（2026-12-26 究极搜索方案下一步：难题题库 / 需求类型层 / 引用核对）
+
+- 冷门多约束难题题库：`src/core/eval-suite.ts` 内置 24 题（中英各 12，覆盖工具选型/消费决策/开发排障/网络主机/本地推理/学术等），每题带约束与信号组；`npm run eval -- --suite hard [--zh N] [--en N] [--category X] [--report out.json]` 输出信号覆盖率、域名多样性、按引擎擂台表（调用/有结果/进前5/独家前5/信号组/均耗时）与 JSON 报告，基础 20 条行为不变。
+- 需求类型 / 来源偏好层：新增 `src/core/need.ts`（fact / news / recommend / compare / troubleshoot / howto / academic），`super_search` 新增 `need` 参数与响应 `need` 元数据；配置为默认 `balanced` 且请求未传 `weight_preset/weights` 时按需求类型换默认融合权重；推荐/对比类启用 `keepAlternatives` 弱化跨站近重复合并；找轮子/开源方案类查询（recommend + seekTools）自动附带社区速览；缓存与单飞键纳入 need。
+- 引用核对后处理：新增 `src/core/verify.ts`；`super_search` 新增 `verify_citations / verify_max / drop_unverified`，对前 N 条结果抓原文按摘要/标题内容词覆盖率打 verified / mismatch / unreachable，附逐条 `verification` 与汇总 `citations`，可选丢弃未通过项。
+- 测试新增 `tests/need.test.ts`、`tests/verify.test.ts`、`tests/eval-suite.test.ts` 并在 merge/search/server 补用例；Node 37 文件 436 项全过，typecheck/build 通过；8787 重启后实测 need=compare、verify_citations（2 通过 / 1 响应过大失败）与 hard 4 题样本通过。
+
 ### Changed（2026-12-26 网页抓取 Markdown 化）
 
 - `super_fetch` 的 `mode=markdown` 从纯文本升级为真 Markdown：新增 `src/layers/web/fetch/markdown.ts`，用 `turndown` + `turndown-plugin-gfm` 将 Readability 正文转成标题/列表/链接/图片/围栏代码/GFM 表格；相对链接与图片按页面 `<base>` 或最终 URL 绝对化，非法协议链接只留文字，`data:` 图片丢弃，噪声标签移除。

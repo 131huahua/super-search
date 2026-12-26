@@ -9,7 +9,9 @@ query
   ├─ layer 1: language vector × engine.lang  → language candidates
   ├─ layer 2: live probe × engine.egress     → reachable candidates
   ├─ layer 3: quota / cooldown / spend policy → this round's pool
-  └─ execute → failover → URL-normalized dedupe → consensus ranking
+  ├─ query-need layer (soft): tool-finding / compare / troubleshoot / howto / academic / news
+  │    → default weights / keep alternatives / community preview
+  └─ execute → failover → URL-normalized dedupe → consensus ranking (optional citation check)
 ```
 
 ## Quick start
@@ -60,7 +62,7 @@ Source code is organized into four category layers, all shipped in this repo/npm
 
 ## Tools
 
-- `super_search` — multi-engine search + merge. `time_range` accepts `day/week/month/year`, `12h/3d/2w/6mo/1y` or `2026-07-01` (on or after); it overrides `freshness`
+- `super_search` — multi-engine search + merge. `time_range` accepts `day/week/month/year`, `12h/3d/2w/6mo/1y` or `2026-07-01` (on or after); it overrides `freshness`. `need=auto|fact|news|recommend|compare|troubleshoot|howto|academic` is a query-need layer: when config is the default `balanced` and the request passes no `weight_preset`/`weights`, it picks need-specific merge weights; recommend/compare keep cross-site near-duplicate alternatives, and tool-finding queries attach a community preview. `verify_citations=true` fetches the top `verify_max` (default 5) source pages and flags each result `verification` (verified / mismatch / unreachable); `drop_unverified=true` drops non-verified ones. `npm run eval -- --suite hard` runs the 24-question niche hard-question bank and prints an engine arena table.
 - `super_fetch` — Readability extraction to real Markdown (headings, lists, links, code blocks, GFM tables) by default; `mode=text` flattens to one paragraph, `mode=links` returns only links; short extractions fall back to Jina Reader
 - `super_status` — egress reachability, per-engine levels and quotas, cooldowns, spend, uptime metrics
 - `super_sources` — unified source catalog: every web provider plus every community/social/video platform, with kind, tier (first / optional / experimental), capabilities, per-action ordered tool chains, auth, login requirement and enabled state. `kind` and `only_enabled` filter it. Reads `community-search/platforms.json`; new platforms appear here automatically

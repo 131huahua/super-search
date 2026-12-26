@@ -224,4 +224,37 @@ describe('阶段 2：请求级权重 / prefer / maxProviders', () => {
     // providers_used 排序过；用 skipped 验证没有引擎被排除
     expect(res.providers_skipped.filter((s) => s.reason !== 'not_selected')).toEqual([]);
   });
+
+  it('需求类型层：对比查询自动用 compare 权重，并返回 need 元数据', async () => {
+    const { engine } = makeMultiEngine([{ id: 'alpha', trust: 0.9, search: hit('https://a.example/1') }]);
+    const res = await engine.search({ query: 'postgres vs mysql 对比', maxResults: 3 });
+    expect(res.need.type).toBe('compare');
+    expect(res.need.weights_source).toBe('need');
+    expect(res.need.keywords.length).toBeGreaterThan(0);
+  });
+
+  it('需求类型层：显式 weight_preset 优先，weights_source=request', async () => {
+    const { engine } = makeMultiEngine([{ id: 'alpha', trust: 0.9, search: hit('https://a.example/1') }]);
+    const res = await engine.search({
+      query: 'postgres vs mysql 对比',
+      maxResults: 3,
+      weightPreset: 'fresh',
+    });
+    expect(res.need.type).toBe('compare');
+    expect(res.need.weights_source).toBe('request');
+  });
+
+  it('需求类型层：普通查询回落到 fact，沿用配置权重', async () => {
+    const { engine } = makeMultiEngine([{ id: 'alpha', trust: 0.9, search: hit('https://a.example/1') }]);
+    const res = await engine.search({ query: '测试查询', maxResults: 3 });
+    expect(res.need.type).toBe('fact');
+    expect(res.need.weights_source).toBe('config');
+  });
+
+  it('需求类型层：need 参数可显式覆盖自动判断', async () => {
+    const { engine } = makeMultiEngine([{ id: 'alpha', trust: 0.9, search: hit('https://a.example/1') }]);
+    const res = await engine.search({ query: '测试查询', maxResults: 3, need: 'howto' });
+    expect(res.need.type).toBe('howto');
+    expect(res.need.weights_source).toBe('need');
+  });
 });

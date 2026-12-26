@@ -189,4 +189,30 @@ describe('文本块的不可信边界（P1）', () => {
     expect(bodyAt).toBeGreaterThan(openAt);
     expect(closeAt).toBeGreaterThan(bodyAt);
   });
+
+  it('需求标签与引用核对结果进入文本块', () => {
+    const text = formatSearch({
+      ...response,
+      need: { type: 'recommend', label: '找工具/方案', keywords: ['推荐'], weights_source: 'need' },
+      citations: { checked: 1, verified: 1, mismatched: 0, unreachable: 0, dropped: 0 },
+      results: [
+        {
+          ...response.results[0]!,
+          verification: {
+            checked: true,
+            status: 'verified',
+            matched: true,
+            coverage: 0.82,
+            title_coverage: 0.9,
+            via: 'readability',
+          },
+        },
+      ],
+    } as never);
+    expect(text).toContain('需求 找工具/方案');
+    expect(text).toContain('引用核对：检查 1 条，通过 1，不符 0，抓取失败 0');
+    expect(text).toContain('核对 ✓ 摘要覆盖 82%（readability）');
+    // 核对信息是模型自己生成的元数据，但仍放在 untrusted 边界内的结果条目里，不影响边界闭合
+    expect(text.split(UNTRUSTED_CLOSE)).toHaveLength(2);
+  });
 });

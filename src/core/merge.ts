@@ -87,10 +87,20 @@ export interface MergedResult {
   sources: { provider: string; rank: number }[];
 }
 
+export interface MergeOptions {
+  /**
+   * 推荐/对比类需求：弱化跨站近重复合并（同站同标题仍合并）。
+   * 为什么要留这个开关：这两类问题需要上层看到多个候选方案，
+   * 不同站点各自列的清单/教程即使主题相似也可能是不同轮子，不该被当成转载合并掉。
+   */
+  keepAlternatives?: boolean;
+}
+
 export function mergeResults(
   batches: ProviderBatch[],
   weights: MergeWeights,
   max: number,
+  opts: MergeOptions = {},
 ): MergedResult[] {
   const totalWeight =
     weights.rank + weights.consensus + weights.trust + weights.freshness || 1;
@@ -247,6 +257,8 @@ export function mergeResults(
       if (tTokens.size < 3 || kt.size < 3) return false;
       const sim = jaccard(kt, tTokens);
       if (sim < 0.85) return false;
+      // 保留多个候选时只认「同站转载」；跨站即使标题相似也各留一条
+      if (opts.keepAlternatives) return sameSite;
       return sameSite || jaccard(similarityTokens(k.snippet), sTokens) >= 0.4;
     });
     if (!dup) {

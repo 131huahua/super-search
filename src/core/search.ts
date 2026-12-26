@@ -13,6 +13,7 @@ import { type Freshness, type Provider, type ProviderCtx, type RawResult, type S
 import { langVector, LEVEL_VALUE, type LangVector } from './lang.js';
 import { clampMaxProviders, routeProviders, type ProviderQuota, type SkipReason } from './route.js';
 import { effectiveRoutingWeights, resolveRequestWeights } from './weights.js';
+import { detectQueryNeed, type NeedParam, type NeedType } from './need.js';
 import type { MergeWeights } from '../config/types.js';
 import { keyFingerprint } from './health.js';
 import { redactedNetwork } from './network.js';
@@ -40,6 +41,17 @@ export interface SearchRequest {
   weightPreset?: string;
   /** 自定义权重（四键齐全）；优先级高于 weightPreset 与配置 */
   weights?: MergeWeights;
+  /** 需求类型：auto 或缺省时按关键词自动判断；显式指定可覆盖检测 */
+  need?: NeedParam;
+}
+
+/** 需求类型层的生效结果，随响应返回方便模型/面板知道为什么换了权重。 */
+export interface SearchNeedInfo {
+  type: NeedType;
+  label: string;
+  keywords: string[];
+  /** 权重来源：request = 请求显式指定；need = 需求层；config = 配置默认 */
+  weights_source: 'request' | 'need' | 'config';
 }
 
 export interface SearchResponse {
@@ -53,6 +65,7 @@ export interface SearchResponse {
   warnings: string[];
   cost_cny: number;
   cached: boolean;
+  need: SearchNeedInfo;
   results: MergedResult[];
 }
 
@@ -135,6 +148,7 @@ export class SearchEngine {
       req.maxProviders ?? null,
       req.weightPreset ?? null,
       req.weights ?? null,
+      req.need ?? null,
     ]);
 
     const inflight = this.inflightSearches.get(key);
@@ -174,11 +188,28 @@ export class SearchEngine {
     // 模型据此会反复重试一个缺 key 的引擎，得把两者分开
     const disabledIds = new Set(runtime.filter((r) => !r.enabled).map((r) => r.provider.id));
 
-    // 本次生效的权重 / 并发数 / 优先引擎：请求参数优先，否则用配置里的个人偏好
-    const effectiveWeights = resolveRequestWeights(cfg.routing, {
-      ...(req.weightPreset ? { weightPreset: req.weightPreset } : {}),
-      ...(req.weights ? { weights: req.weights } : {}),
-    });
+    // 需求类型层：先判「找工具 / 对比 / 排障 / 教程 / 学术 / 新闻 / 事实」，
+    // 它只给软偏好（融合权重、是否弱化跨站合并、是否带社区速览），不改变引擎语言/出口路由
+    const need = detectQueryNeed(req.query, req.need);
+    // 本次生效的权重 / 并发数 / 优先引擎：请求参数优先，否则用配置里的个人偏好。
+    // 需求层权重只在一处让位：请求显式传了 weights / weight_preset，或用户在配置里
+    // 明确选了非 balanced 的预设（custom 也算明确选择）——尊重用户设定，不静默覆盖
+    const explicitRequestWeights = Boolean(req.weights || req.weightPreset);
+    const configIsDefaultBalanced =
+      !cfg.routing.weightPreset || cfg.routing.weightPreset === 'balanced';
+    const needWeightsApply =
+      !explicitRequestWeights && Boolean(need.weights) && configIsDefaultBalanced;
+    const effectiveWeights = needWeightsApply
+      ? { ...need.weights! }
+      : resolveRequestWeights(cfg.routing, {
+          ...(req.weightPreset ? { weightPreset: req.weightPreset } : {}),
+          ...(req.weights ? { weights: req.weights } : {}),
+        });
+    const weightsSource: SearchNeedInfo['weights_source'] = explicitRequestWeights
+      ? 'request'
+      : needWeightsApply
+        ? 'need'
+        : 'config';
     const configuredWeights = effectiveRoutingWeights(cfg.routing);
     const maxProviders = clampMaxProviders(
       req.maxProviders,
@@ -254,6 +285,8 @@ export class SearchEngine {
         secondaryPick: cfg.routing.secondaryPick,
         maxProviders,
         prefer: preferIds,
+        need: need.type,
+        keepAlternatives: need.keepAlternatives,
         // 配置默认权重也进键：自定义权重 + 预设名相同但底层配置不同时别串缓存
         configuredWeights: [
           configuredWeights.rank,
@@ -390,7 +423,9 @@ export class SearchEngine {
       if (item.status === 'fulfilled' && item.value) batches.push(item.value);
     }
 
-    const results = mergeResults(batches, effectiveWeights, req.maxResults);
+    const results = mergeResults(batches, effectiveWeights, req.maxResults, {
+      keepAlternatives: need.keepAlternatives,
+    });
 
     const degradedReasons: string[] = [];
     if (chosen.length < 2) degradedReasons.push('candidate_pool_lt_2');
@@ -438,6 +473,12 @@ export class SearchEngine {
       warnings,
       cost_cny: Math.round(cost * 10_000) / 10_000,
       cached: false,
+      need: {
+        type: need.type,
+        label: need.label,
+        keywords: need.keywords,
+        weights_source: weightsSource,
+      },
       results,
     };
 

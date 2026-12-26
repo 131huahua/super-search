@@ -13,7 +13,9 @@ query
   │
   ├─ 第三层：额度 / 冷却 / 花钱策略 ──→ 本轮候选池
   │
-  └─ 执行 → 失败补位 → URL 归一化去重 → 共识加权排序
+  ├─ 需求类型层（软偏好）：找工具/对比/排障/教程/学术/新闻 ──→ 默认权重 / 保留候选 / 社区速览
+  │
+  └─ 执行 → 失败补位 → URL 归一化去重 → 共识加权排序（可选：引用回原文核对）
 ```
 
 ## 快速开始
@@ -70,7 +72,7 @@ Claude Code / Claude Desktop / Cursor 等客户端都按上面任一方式接。
 
 | 工具 | 作用 |
 |---|---|
-| `super_search` | 多引擎检索 + 融合。参数：`query, lang?, providers?, max_results, freshness?, time_range?, include_domains?, exclude_domains?`。`time_range` 支持 `day/week/month/year`、`12h/3d/2w/6mo/1y` 或 `2026-07-01`（含当天之后），给了它就覆盖 `freshness` |
+| `super_search` | 多引擎检索 + 融合。参数：`query, lang?, providers?, max_results, freshness?, time_range?, include_domains?, exclude_domains?, need?, verify_citations?, verify_max?, drop_unverified?`。`time_range` 支持 `day/week/month/year`、`12h/3d/2w/6mo/1y` 或 `2026-07-01`（含当天之后），给了它就覆盖 `freshness`。`need=auto\|fact\|news\|recommend\|compare\|troubleshoot\|howto\|academic` 为需求类型层（自动按关键词判断）：仅当配置为默认 `balanced` 且请求没传 `weight_preset/weights` 时覆盖默认融合权重，推荐/对比类会弱化跨站近重复合并以保留多个候选，找轮子类查询会自动附带社区速览。`verify_citations=true` 会抓取前 `verify_max`（默认 5）条原文核对摘要覆盖率，逐条附 `verification`（verified / mismatch / unreachable），`drop_unverified=true` 时丢弃未通过项 |
 | `super_fetch` | 抓正文。Readability 抽取并转换成真 Markdown（标题/列表/链接/代码块/GFM 表格），过短自动回退 Jina Reader；`mode=markdown` 输出 Markdown，`mode=text` 压成单段纯文本，`mode=links` 只返回链接。参数：`url, mode=markdown\|text\|links, max_chars` |
 | `super_status` | 双出口可达性、各引擎档位与出口、额度余量、冷却原因、今日花费。`verbose=true` 看明细 |
 | `super_sources` | 统一源目录：Web 搜索引擎 + 社区/社交/视频平台，列出 kind、tier（first 默认池 / optional / experimental）、capabilities、每动作有序工具链、认证方式、是否需登录、是否启用。参数：`kind?, only_enabled?`。直接读 `community-search/platforms.json`，新加平台自动出现在这里 |
@@ -232,7 +234,7 @@ macOS：没有附 unit 文件，请自行用 launchd / pm2 之类托管 `node di
 - FreeSearch 是免 key 抓取型引擎，会被反爬拦截：百度会返回安全验证、搜狗返回 antispider、360 会跳验证码、DuckDuckGo 在部分出口返回 403/挑战页、搜狗微信无浏览器 cookie 时回空正文。被拦的那个引擎会记为一次失败并出现在 `warnings`，其余引擎照常出结果；失败引擎会在进程内冷却一小段时间（验证码/拦截 60 秒、网络错误 30 秒）再重试，避免每次查询都陪跑。
 - FreeSearch 的时间过滤：Bing 用 `qft=+filterui:age-lt…`、DuckDuckGo 用 `df=d/w/m/y`；其它子引擎忽略时间条件。
 - FreeSearch 结果解析：专用选择器 0 命中时回退通用锚点解析（过滤导航词、浏览器套件与引擎自家域名）；搜狗/360 的 `/link?url=` 中间页会用 manual 302 还原真实地址（最多 6 条，微信文章不预解以免烧掉单次 token）；去重时忽略 utm/spm 等跟踪参数与末尾斜杠。
-- 中文引擎的档位与 `trust` 是初始值，不是实测结论。用 `npm run eval` 跑 20 条中英文查询，按结果反过来校准。
+- 中文引擎的档位与 `trust` 是初始值，不是实测结论。用 `npm run eval` 跑 20 条中英文查询，按结果反过来校准；`npm run eval -- --suite hard [--report out.json]` 跑 24 条冷门多约束难题（`src/core/eval-suite.ts`），输出信号覆盖率、域名多样性与按引擎的擂台表（调用/有结果/进前5/独家前5/信号组/均耗时），用于比较引擎档位与题库扩充。
 - 查询里的 `include_domains` / `exclude_domains` / `freshness` / `time_range` 各家支持程度不一：Exa 支持精确日期，Tavily / Serper / Firecrawl 支持日期或近似档位，Brave / 智谱 / 博查 / 千帆只认固定档，DeepSeek / Jina / FreeSearch 一项都不认。不支持时该引擎会在响应的 `warnings` 里明说「已忽略」，不会假装过滤生效。带时间条件搜索时，支持过滤的引擎会在同分时排到前面。
 - keyless 档的额度按**出口 IP** 计，不是按机器计：Tavily 的匿名档有每日上限（本机实测会被打满并回 429），Firecrawl 的匿名档走代理/VPN 时会被 403。它们只是兜底，不能替代 key。
 - 抓取型免 key 引擎由本项目自研（`src/layers/web/freesearch/`，参考 open-websearch 与 dsh-free-search 的思路）：进程内直接发请求解析 HTML/JSON，没有守护进程、不占端口，页面改版时改对应 `engines/<name>.ts` 即可。
@@ -256,6 +258,7 @@ npm run dev          # tsx watch
 npm test             # 单元测试（含四格决策表）
 npm run typecheck
 npm run eval         # 真实调用，校准语言档位（会消耗额度）
+npm run eval -- --suite hard --report eval-hard.json  # 冷门多约束难题题库 + 引擎擂台表
 ```
 
 新增引擎见 [CONTRIBUTING.md](CONTRIBUTING.md)。
