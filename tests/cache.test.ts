@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -83,6 +83,64 @@ describe('磁盘缓存', () => {
     expect(readdirSync(dir)).not.toContain('old.json');
     // 新鲜条目不能被连带删掉
     expect(cache.get('k98')).toEqual({ a: 98 });
+  });
+
+  it('stats 只统计未过期条目并记录命中/未命中；clear 清空条目', () => {
+    const dir = makeDir();
+    const cache = new DiskCache<{ a: number }>(dir, 60);
+    cache.set('fresh', { a: 1 });
+    cache.set('old', { a: 2 });
+    const past = new Date(Date.now() - 120_000);
+    utimesSync(join(dir, 'old.json'), past, past);
+    cache.set('k.tmp-ish', { a: 3 });
+    // 临时残留文件不应计入条目，但 clear 应把它清掉
+    writeFileSync(join(dir, 'leftover.tmp'), 'x', 'utf8');
+
+    const before = cache.stats();
+    expect(before.enabled).toBe(true);
+    expect(before.entries).toBe(2);
+    expect(before.bytes).toBeGreaterThan(0);
+    expect(before.hits).toBe(0);
+    expect(before.misses).toBe(0);
+
+    expect(cache.get('fresh')).toEqual({ a: 1 });
+    expect(cache.get('missing')).toBeUndefined();
+    // 读过期条目算 miss
+    expect(cache.get('old')).toBeUndefined();
+    const after = cache.stats();
+    expect(after.hits).toBe(1);
+    expect(after.misses).toBe(2);
+
+    const removed = cache.clear();
+    expect(removed).toBeGreaterThanOrEqual(1);
+    expect(readdirSync(dir).filter((n) => n.endsWith('.json') || n.endsWith('.tmp'))).toEqual([]);
+    const cleared = cache.stats();
+    expect(cleared.entries).toBe(0);
+    expect(cleared.bytes).toBe(0);
+  });
+
+  it('set 支持更短的条目级 TTL（expiresAt），到期按 now 判定过期', () => {
+    const dir = makeDir();
+    const cache = new DiskCache<{ a: number }>(dir, 600);
+    cache.set('short', { a: 1 }, 60);
+    const file = join(dir, 'short.json');
+    const env = JSON.parse(readFileSync(file, 'utf8')) as { expiresAt?: number };
+    expect(env.expiresAt).toBeDefined();
+    // 全局 TTL 远未到，但条目级 expiresAt 已过 → 过期
+    expect(cache.get('short', (env.expiresAt ?? 0) + 1)).toBeUndefined();
+    cache.set('normal', { a: 2 });
+    const normalEnv = JSON.parse(readFileSync(join(dir, 'normal.json'), 'utf8')) as { expiresAt?: number };
+    expect(normalEnv.expiresAt).toBeUndefined();
+  });
+
+  it('ttlSec=0 时 stats 显示关闭且不计数', () => {
+    const cache = new DiskCache<{ a: number }>(makeDir(), 0);
+    expect(cache.get('x')).toBeUndefined();
+    const stats = cache.stats();
+    expect(stats.enabled).toBe(false);
+    expect(stats.entries).toBe(0);
+    expect(stats.hits).toBe(0);
+    expect(stats.misses).toBe(0);
   });
 
   it('prune 删除过期文件、保留新鲜文件', () => {

@@ -125,16 +125,17 @@ def format_human(result: dict) -> str:
             lines.append(f"{head}  搜索失败：{block['error']}")
             continue
         login_mode = block.get("login_mode") or "none"
+        # 对外统一两档：不强制登录（细分 免登录/登录更佳/已用登录态）与 必须登录
         if login_mode == "optional":
-            login_text = "已用登录态" if block.get("login_used") else "匿名（可选登录）"
+            login_text = "不强制登录（已用登录态）" if block.get("login_used") else "不强制登录（登录更佳）"
         elif login_mode == "required":
-            login_text = "需登录"
+            login_text = "必须登录"
         else:
-            login_text = "免登录"
+            login_text = "不强制登录（免登录）"
         suffix = f"  ｜ {block['error']}" if block.get("error") else ""
         fb = f"  ｜ {block['login_fallback']}" if block.get("login_fallback") else ""
         lines.append(
-            f"{head}  {block['count']} 条  via={block['search_via']} ｜ {login_text}{fb}{suffix}"
+            f"{head}  {block['count']} 条  via={block['search_via']} ｜ 登录要求 {login_text}{fb}{suffix}"
         )
         for index, item in enumerate(block["results"], 1):
             read = item.get("read") or {}
@@ -168,7 +169,11 @@ def format_catalog(catalog: list[dict]) -> str:
             for action, steps in item["actions"].items()
         )
         login_mode = item.get("login_mode") or ("optional" if item["needs_login"] else "none")
-        login = {"none": "免登录", "optional": "可选登录", "required": "需登录"}.get(login_mode, login_mode)
+        login = {
+            "none": "不强制登录（免登录）",
+            "optional": "不强制登录（登录更佳）",
+            "required": "必须登录",
+        }.get(login_mode, login_mode)
         tags = ",".join(item.get("tags") or [])
         note = f" ｜ {item['notes']}" if item.get("notes") else ""
         lines.append(

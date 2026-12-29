@@ -20,6 +20,14 @@ import {
 import { LIFE_SOURCE_DESCRIPTORS } from './life/index.js';
 import { listPluginSources } from './registry.js';
 
+/**
+ * 登录要求两档（对外口径）：optional = 不强制登录（原 none/optional 合并），required = 必须登录。
+ * 内部 login_mode 仍保留 none/optional/required 三态用于搜索策略与兼容。
+ */
+export function loginRequirementOf(loginMode: string | undefined): 'optional' | 'required' {
+  return loginMode === 'required' ? 'required' : 'optional';
+}
+
 /** 统一源描述符：web provider 与社区平台共用同一套字段。 */
 export const SOURCE_DESCRIPTOR = z.object({
   id: z.string(),
@@ -36,8 +44,10 @@ export const SOURCE_DESCRIPTOR = z.object({
   region: z.string(),
   /** 展示用默认出口：cn=直连 / global=代理 / custom=自定义代理 */
   default_egress: z.string(),
-  /** 登录态三态：web 引擎恒为 none；社区平台 none / optional / required */
+  /** 内部登录策略三态：web 引擎恒为 none；社区平台 none / optional / required（搜索链行为用） */
   login_mode: z.string(),
+  /** 对外登录要求两档：optional=不强制登录（原 none/optional），required=必须登录 */
+  login_requirement: z.enum(['optional', 'required']),
   tier: z.string(),
   domains: z.array(z.string()),
   capabilities: z.array(z.string()),
@@ -49,6 +59,12 @@ export const SOURCE_DESCRIPTOR = z.object({
   enabled: z.boolean(),
   source: z.string(),
   notes: z.string().nullable(),
+  /** 社区平台：检索/读取首选方式与实测记录（web/life 缺省） */
+  search_method: z.string().optional(),
+  read_method: z.string().optional(),
+  measured: z.record(z.string(), z.string()).optional(),
+  browser_fallback: z.boolean().optional(),
+  browser_read: z.unknown().optional(),
 });
 
 export type SourceDescriptor = z.infer<typeof SOURCE_DESCRIPTOR>;
@@ -122,6 +138,7 @@ function webSourceFromRuntime(rt: {
     region: egressText === 'global' ? 'global' : 'cn',
     default_egress: egressText,
     login_mode: 'none',
+    login_requirement: 'optional',
     // 与社区平台共用同一套 tier 枚举：web 引擎默认参与（first），不再另造 core 值。
     tier: 'first',
     domains: [],
@@ -180,6 +197,7 @@ export function buildSourceCatalog(
       region,
       default_egress: ov.default_egress ?? p.default_egress ?? region,
       login_mode: loginMode,
+      login_requirement: loginRequirementOf(loginMode),
       tier: p.tier,
       domains: p.domains,
       capabilities: p.capabilities,
@@ -190,6 +208,11 @@ export function buildSourceCatalog(
       enabled: !disabledPlatforms.has(p.id),
       source: 'community',
       notes: p.notes,
+      ...(p.search_method ? { search_method: p.search_method } : {}),
+      ...(p.read_method ? { read_method: p.read_method } : {}),
+      ...(p.measured ? { measured: p.measured } : {}),
+      ...(p.browser_fallback !== undefined ? { browser_fallback: p.browser_fallback } : {}),
+      ...(p.browser_read !== undefined ? { browser_read: p.browser_read } : {}),
     };
   });
 
@@ -204,6 +227,7 @@ export function buildSourceCatalog(
     region: d.region,
     default_egress: d.default_egress,
     login_mode: d.login_mode,
+    login_requirement: loginRequirementOf(d.login_mode),
     tier: d.tier,
     domains: [...d.domains],
     capabilities: [...d.capabilities],
@@ -227,6 +251,7 @@ export function buildSourceCatalog(
     region: s.region ?? 'cn',
     default_egress: s.default_egress ?? 'cn',
     login_mode: s.login_mode ?? 'none',
+    login_requirement: loginRequirementOf(s.login_mode ?? 'none'),
     tier: s.tier ?? 'optional',
     domains: [...(s.domains ?? [])],
     capabilities: [...(s.capabilities ?? ['search'])],
@@ -339,12 +364,15 @@ export function formatSources(catalog: SourceCatalogResult): string {
     return lines.join('\n').trimEnd();
   }
   for (const item of catalog.sources) {
-    const loginLabel =
-      item.login_mode === 'optional'
-        ? '可选登录'
-        : item.login_mode === 'required'
-          ? '需登录'
-          : '免登录';
+    // 对外两档：不强制登录（细分 免登录 / 登录更佳）与 必须登录
+    const reqLabel = item.login_requirement === 'required' ? '必须登录' : '不强制登录';
+    const hintLabel =
+      item.login_mode === 'none'
+        ? '免登录'
+        : item.login_mode === 'optional'
+          ? '登录更佳'
+          : '必须登录';
+    const loginLabel = reqLabel === hintLabel ? reqLabel : `${reqLabel}（${hintLabel}）`;
     const flags = [
       item.enabled ? '已启用' : '未启用',
       item.default_enabled ? '默认池' : '需点名',

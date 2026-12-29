@@ -93,6 +93,147 @@ function spawnEgoNodejs(exe: string): ChildProcess {
   return spawn(exe, ['nodejs'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 }
 
+export interface EgoScriptResult {
+  /** 脚本是否在超时前退出且退出码为 0（或命中 marker） */
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+/**
+ * 用 ego-browser nodejs 执行一段脚本（社区登录态探测 / 退出会话等复用）。
+ * 输入：脚本源码、超时毫秒数、可选成功标记；输出：stdout/stderr/是否成功。
+ * 为什么不直接把脚本交给外部 shell：与 openInEgo 共用同一套 .cmd 处理与进程树清理，
+ * 避免 Windows 上 ego-browser.cmd 启动失败或超时后遗留孤儿浏览器进程。
+ */
+export function runEgoNodeScript(
+  script: string,
+  opts: { timeoutMs?: number; marker?: string } = {},
+): Promise<EgoScriptResult> {
+  const timeoutMs = opts.timeoutMs ?? 20_000;
+  return new Promise((resolve) => {
+    const cap = detectBrowserCapabilities();
+    const exe = cap.ego.executable;
+    if (!cap.ego.available || !exe) {
+      resolve({ ok: false, stdout: '', stderr: 'ego-browser unavailable', timedOut: false });
+      return;
+    }
+    let child: ChildProcess;
+    try {
+      child = spawnEgoNodejs(exe);
+    } catch (err) {
+      resolve({
+        ok: false,
+        stdout: '',
+        stderr: err instanceof Error ? err.message : String(err),
+        timedOut: false,
+      });
+      return;
+    }
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    let timedOut = false;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ok, stdout, stderr, timedOut });
+    };
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      stdout += String(chunk);
+    });
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += String(chunk);
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+      finish(false);
+    }, timeoutMs);
+    child.once('error', (err) => {
+      stderr += err instanceof Error ? err.message : String(err);
+      finish(false);
+    });
+    child.stdin?.on('error', () => finish(false));
+    child.once('close', (code) => {
+      const ok = opts.marker ? stdout.includes(opts.marker) : code === 0;
+      finish(ok);
+    });
+    child.stdin?.end(script, 'utf8');
+  });
+}
+
+/**
+ * 登录页打开前的 Cloudflare/Turnstile 等待脚本（JS 源码；中文用 \\u 转义保持脚本 ASCII）。
+ * 普通页面立即返回；验证页最多等 25 秒，期间尝试点击 Turnstile 复选框或“确认/继续”按钮，
+ * 让 ego 打开后尽量直接落到目标页再 handOff，而不是把手动转圈页丢给用户。
+ */
+const LOGIN_CHALLENGE_WAIT_JS = `
+async function waitLoginChallenge(page, maxMs) {
+  const started = Date.now();
+  const detect = () => page.evaluate(() => {
+    const title = document.title || "";
+    const body = (document.body && document.body.innerText) || "";
+    const head = title + "\\n" + body.slice(0, 2000);
+    const patterns = [
+      "Just a moment",
+      "Checking your browser",
+      "Verify you are human",
+      "Attention Required",
+      "Checking if the site connection is secure",
+      "\\u8bf7\\u5b8c\\u6210\\u5b89\\u5168\\u9a8c\\u8bc1",
+      "\\u8bf7\\u5b8c\\u6210\\u4ee5\\u4e0b\\u64cd\\u4f5c\\uff0c\\u9a8c\\u8bc1\\u60a8\\u662f\\u771f\\u4eba",
+      "\\u6b63\\u5728\\u9a8c\\u8bc1"
+    ];
+    let patterned = false;
+    for (const p of patterns) { if (head.includes(p)) { patterned = true; break; } }
+    const selector = '#challenge-form, #challenge-running, #challenge-stage, #challenge-error-text, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], .cf-turnstile';
+    const widget = !!document.querySelector(selector);
+    const main = !!document.querySelector('main, article, [role="main"]');
+    return patterned || (widget && !main && body.trim().length < 2000);
+  }).catch(() => false);
+  const clickTarget = () => page.evaluate(() => {
+    const frame = document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[title*="Cloudflare"], iframe[title*="challenge"]');
+    if (frame) {
+      const r = frame.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const x = r.left + (r.width > 120 ? Math.min(32, r.width / 2) : r.width / 2);
+        return { x, y: r.top + r.height / 2 };
+      }
+    }
+    const wanted = ["verify you are human", "\\u786e\\u8ba4\\u60a8\\u662f\\u4eba\\u7c7b", "\\u786e\\u8ba4\\u4f60\\u662f\\u4eba\\u7c7b", "\\u786e\\u8ba4", "\\u7ee7\\u7eed", "verify", "confirm", "continue"];
+    const nodes = [...document.querySelectorAll('button, input[type="submit"], a, [role="button"]')];
+    for (const el of nodes) {
+      const t = ((el.innerText || el.value || el.getAttribute("aria-label") || "") + "").trim().toLowerCase();
+      if (!t || t.length > 40) continue;
+      if (!wanted.some((w) => t.includes(w))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    return null;
+  }).catch(() => null);
+  if (!(await detect())) return { challenge: false, cleared: true, waitedMs: Date.now() - started };
+  let clicks = 0;
+  let lastClick = 0;
+  while (Date.now() - started < maxMs) {
+    await page.waitForTimeout(800);
+    if (clicks < 5 && Date.now() - lastClick >= 1800) {
+      const target = await clickTarget();
+      if (target) {
+        try { await page.mouse.click(target.x, target.y); clicks += 1; lastClick = Date.now(); } catch (e) {}
+      }
+    }
+    if (!(await detect())) {
+      await page.waitForTimeout(1200);
+      return { challenge: true, cleared: true, waitedMs: Date.now() - started, clicks };
+    }
+  }
+  return { challenge: true, cleared: false, waitedMs: Date.now() - started, clicks };
+}
+`;
+
 /** 用 ego-browser nodejs 打开页面并 handOff 给用户。输入 URL 与平台 id；输出 Promise<boolean>。 */
 function openInEgo(url: string, platformId: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -104,10 +245,12 @@ function openInEgo(url: string, platformId: string): Promise<boolean> {
     }
     const space = `super-search-login-${platformId}-${Date.now()}`;
     const script = `
+${LOGIN_CHALLENGE_WAIT_JS}
 try {
   const task = await createTaskSpace(${JSON.stringify(space)});
   const page = task.page("p1");
   await page.goto(${JSON.stringify(url)}, { timeout: 35000 });
+  try { await waitLoginChallenge(page, 25000); } catch (e) {}
   await task.handOff();
   console.log("SUPER_SEARCH_LOGIN_HANDOFF");
 } catch (e) {
@@ -133,11 +276,11 @@ try {
     child.stdout?.on('data', (chunk: Buffer | string) => {
       stdout += String(chunk);
     });
-    // 用户登录可能需要很久，但脚本本身只是打开页面并 handOff，给 20 秒足够
+    // goto 最长 35s + 验证页等待最长 25s + handoff，总预算给 75s
     const timer = setTimeout(() => {
       killProcessTree(child);
       finish(false);
-    }, 20_000);
+    }, 75_000);
     child.once('error', () => finish(false));
     child.stdin?.on('error', () => finish(false));
     child.once('close', () => {

@@ -18,6 +18,9 @@ query
   └─ 执行 → 失败补位 → URL 归一化去重 → 共识加权排序（可选：引用回原文核对）
 ```
 
+
+> 面板：`/` 由 `panel/index.html`（A 版单文件界面，真实接口驱动，7 视图：总览/引擎/设置/社区/生活/源目录/监控）提供；旧面板文件备份在 `panel-legacy/` 仅作回滚。
+
 ## 快速开始
 
 ```bash
@@ -181,6 +184,14 @@ Bing 是故意放在**直连**实例里的：不走代理 0.4 秒就出结果，
 ## 指标
 
 `GET /api/metrics` 返回一份进程内快照：每个引擎的 `attempts` / `ok` / `failed`、延迟分位（`p50` / `p90` / `p99` / `max` / `avg`，每个引擎各留最近 200 个样本）、跳过原因分布，以及搜索计数（`total` / `degraded` / `cached` / `coalesced`）。`super_status` 带同一份对象，并在文本块里给一行摘要。
+
+`/api/metrics` 现在还附带 30 天持久化汇总（`requests30d` / `cacheHitRate` / `avgLatencyMs` / `p95LatencyMs` / `errorRate` / `freeShare` / `savingsCny` / `usage30d` / `heatmap`）；原始数据在 `GET /api/stats/usage?days=30`（`~/.websearch/stats/events-YYYY-MM-DD.jsonl`，35 天保留）。
+
+**缓存与访问密钥**：`GET /api/cache` 返回 `{ttlSec, enabled, entries, bytes, hits, misses, hitRate}`，`POST /api/cache/clear` 清空；缓存默认 600s，选中引擎部分失败但有结果时写 60s 短 TTL，预算撞闸/0 结果/真失败不写，命中 `cost_cny=0` 并给 `saved_cny`。`GET/POST /api/keys` + `POST /api/keys/:id/revoke|restore` 管理长期密钥（仅存 sha256 与前缀，创建时一次性返回 `ss_live_…`；支持作用域 `mcp:search/fetch/community/life/status`、`api:read`、`config` 与 `limitRpm`，超限 429 + `Retry-After`）。`/api/status` 的 `providers.*.keyMasked` 只返回掩码；清除单个引擎密钥发 `providers.<id>.key: null`，自定义次数上限用 `providers.<id>.limit/limitDaily/limitMonthly`。
+
+**社区登录态**：`GET /api/community/sessions` 通过 ego profile 的 Cookie 按平台规则返回 55 个平台 `{logged_in: true|false|null, method}`（未覆盖规则的平台返回 null 不猜）；用户点「我已完成登录」后可 `POST /api/community/login/confirm {platform}` 校验；`POST /api/community/logout {platform}` 只清该平台 origin 的 Cookie/localStorage，清除整个 profile 的操作不存在。
+
+**链路日志**：`GET /api/logs?limit=&tool=&status=&since=` 返回最近 200 条，`CallLog` 含 `id/tool/status/results/cache/savedCost/keyName/spans[]`（spans 为 guardrails/cache/probe/route/upstream/fail/fallback/merge/billing 阶段耗时）。
 
 指标只存在内存里，重启归零——这是单机常驻服务，不是 exporter。没有引入 Prometheus 依赖。
 

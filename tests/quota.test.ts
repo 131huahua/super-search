@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { QuotaLedger } from '../src/core/quota.js';
+import type { QuotaResetRule } from '../src/core/quotaWatch.js';
 
 const dirs: string[] = [];
 const ledgers: QuotaLedger[] = [];
@@ -538,5 +539,130 @@ describe('调用次数展示', () => {
     expect(snap.dayCalls).toBe(24);
     expect(snap.monthCalls).toBe(24);
     expect(snap.totalCalls).toBe(24);
+  });
+});
+
+
+describe('官方刷新周期计数', () => {
+  const FIRE_CRAWL_RULE = {
+    type: 'monthly-day' as const,
+    day: 27,
+    hour: 0,
+    minute: 0,
+    timeZone: 'UTC' as const,
+  };
+  const QIANFAN_RULE = {
+    type: 'daily' as const,
+    hour: 0,
+    minute: 0,
+    timeZone: 'Asia/Shanghai' as const,
+  };
+
+  function makeCycleLedger(
+    file: string,
+    rule: QuotaResetRule | undefined,
+    clock: { t: number },
+  ): QuotaLedger {
+    const ledger = new QuotaLedger(file, {
+      policy: 'allow-paid',
+      totalCny: 50,
+      cycleResolver: (id) => (id === 'x' ? rule : undefined),
+      now: () => clock.t,
+    });
+    ledgers.push(ledger);
+    return ledger;
+  }
+
+  it('Firecrawl 27 日续期：自然月切换不归零，过 27 日才归零并释放限额', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wsq-'));
+    dirs.push(dir);
+    const clock = { t: Date.parse('2026-12-26T10:00:00.000Z') };
+    const ledger = makeCycleLedger(join(dir, 'usage.json'), FIRE_CRAWL_RULE, clock);
+    const quota = { kind: 'free' as const, limit: 2 };
+
+    ledger.record('x', quota);
+    ledger.record('x', quota);
+    let snap = ledger.snapshot('x', quota);
+    expect(snap.used).toBe(2);
+    expect(snap.cycleCalls).toBe(2);
+    expect(snap.cycleStartAt).toBe('2026-11-27T00:00:00.000Z');
+    expect(ledger.canCall('x', quota)).toBe(false);
+
+    // 跨 27 日 00:00 UTC：周期归零，限额恢复；monthCalls 仍属同一自然月
+    clock.t = Date.parse('2026-12-27T00:00:01.000Z');
+    snap = ledger.snapshot('x', quota);
+    expect(snap.used).toBe(0);
+    expect(snap.cycleCalls).toBe(0);
+    expect(snap.cycleStartAt).toBe('2026-12-27T00:00:00.000Z');
+    expect(snap.monthCalls).toBe(2);
+    expect(ledger.canCall('x', quota)).toBe(true);
+  });
+
+  it('千帆每日赠送：按北京时间 0 点归零，本机限额与已用跟日周期走', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wsq-'));
+    dirs.push(dir);
+    const clock = { t: Date.parse('2026-12-27T15:00:00.000Z') }; // 北京时间 23:00
+    const ledger = makeCycleLedger(join(dir, 'usage.json'), QIANFAN_RULE, clock);
+    const quota = { kind: 'free' as const, limit: 1 };
+
+    ledger.record('x', quota);
+    let snap = ledger.snapshot('x', quota);
+    expect(snap.cycleCalls).toBe(1);
+    expect(snap.used).toBe(1);
+    expect(snap.cycleStartAt).toBe('2026-12-26T16:00:00.000Z');
+    expect(ledger.canCall('x', quota)).toBe(false);
+
+    clock.t = Date.parse('2026-12-27T16:00:01.000Z'); // 北京时间次日 00:00:01
+    snap = ledger.snapshot('x', quota);
+    expect(snap.cycleCalls).toBe(0);
+    expect(snap.used).toBe(0);
+    expect(snap.cycleStartAt).toBe('2026-12-27T16:00:00.000Z');
+    expect(ledger.canCall('x', quota)).toBe(true);
+  });
+
+  it('升级迁移：自然月 1 日规则沿用当前月次数，不会一升级就清零', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wsq-'));
+    dirs.push(dir);
+    const file = join(dir, 'usage.json');
+    const now = new Date();
+    const m = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const d = `${m}-${String(now.getDate()).padStart(2, '0')}`;
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        providers: {
+          x: { monthlyKey: m, monthlyUsed: 4, monthCalls: 4, totalCalls: 4, dayKey: d, dayCalls: 1, spentCny: 0 },
+        },
+      }),
+      'utf8',
+    );
+    const ledger = new QuotaLedger(file, {
+      policy: 'allow-paid',
+      totalCny: 50,
+      cycleResolver: (id) =>
+        id === 'x'
+          ? { type: 'monthly-day', day: 1, hour: 0, minute: 0, timeZone: 'UTC' }
+          : undefined,
+      now: () => now.getTime(),
+    });
+    ledgers.push(ledger);
+    const snap = ledger.snapshot('x', { kind: 'monthly', limit: 10 });
+    expect(snap.used).toBe(4);
+    expect(snap.cycleCalls).toBe(4);
+    expect(snap.cycleStartAt).toBeTruthy();
+    expect(ledger.canCall('x', { kind: 'monthly', limit: 4 })).toBe(false);
+  });
+
+  it('keyless 兜底（quota=undefined）不占官方周期次数', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wsq-'));
+    dirs.push(dir);
+    const clock = { t: Date.parse('2026-12-26T10:00:00.000Z') };
+    const ledger = makeCycleLedger(join(dir, 'usage.json'), FIRE_CRAWL_RULE, clock);
+    ledger.record('x', undefined);
+    const snap = ledger.snapshot('x', { kind: 'free' });
+    expect(snap.cycleCalls).toBe(0);
+    expect(snap.used).toBe(0);
+    expect(snap.monthCalls).toBe(1);
   });
 });

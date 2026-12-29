@@ -285,6 +285,10 @@ describe('阶段 3：源目录分类/登录态/出口与社区源开关', () => 
     expect(byId.linuxdo?.login_mode).toBe('optional');
     expect(byId.coolapk?.login_mode).toBe('none');
     expect(byId.coolapk?.login_mode).toBe('none');
+    // 对外登录要求两档：none/optional 都归为不强制登录，required 才是必须登录
+    expect(byId.xiaohongshu?.login_requirement).toBe('required');
+    expect(byId.linuxdo?.login_requirement).toBe('optional');
+    expect(byId.coolapk?.login_requirement).toBe('optional');
     // web 引擎同样补齐字段（默认直连/代理映射到 default_egress）
     expect(byId.exa?.default_egress).toBe('cn'); // fakeApp 的 exa 没给 egress，默认 cn
     expect(byId.exa?.login_mode).toBe('none');

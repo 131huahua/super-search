@@ -220,3 +220,20 @@ def test_browser_read_rejects_out_of_scope_final_url(monkeypatch):
     with pytest.raises(BrowserError) as excinfo:
         browser_read({"id": "linuxdo", "domains": ["linux.do"], "browser_read": [".cooked"]}, "https://linux.do/t/topic/1")
     assert "域名范围内" in str(excinfo.value)
+
+
+def test_wait_challenge_helper_injected_into_all_ego_scripts():
+    """四个 ego 脚本都注入 Cloudflare 等待函数，并在 goto 后调用它（纯 ASCII）。"""
+    for template in (browser._READ_JS, browser._XHS_SEARCH_JS, browser._REDDIT_SEARCH_JS, browser._SCRIPTCAT_SEARCH_JS):
+        rendered = browser._inject_wait(template)
+        assert "__WAIT_CHALLENGE__" not in rendered
+        assert "async function __waitChallenge(page, settleMs)" in rendered
+        assert "await __waitChallenge(page," in rendered
+        assert "waitForTimeout(3500)" not in rendered
+        assert "25" in rendered or "25000" in rendered
+        assert rendered.isascii()
+    # 渲染真实读取脚本（替换全部数据占位符后）也应保持可注入且纯 ASCII
+    script = browser._READ_JS.replace("__SPACE__", '"s"').replace("__URL__", '"https://a"')
+    script = script.replace("__SELECTORS__", "[]").replace("__HARD_PATTERNS__", "[]").replace("__LOGIN_PATTERNS__", "[]").replace("__MIN_CHARS__", "100")
+    script = browser._inject_wait(script)
+    assert script.isascii()

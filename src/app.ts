@@ -14,6 +14,9 @@ import { probeNetwork, invalidateProbe } from './core/network.js';
 import { closeDispatchers, dispatcherKey, sweepDispatchers } from './core/proxy.js';
 import { SearchEngine, type SearchResponse } from './core/search.js';
 import { RingLog } from './core/logs.js';
+import { StatsStore } from './core/stats.js';
+import { AccessKeyStore } from './core/accessKeys.js';
+import { QuotaWatchStore } from './core/quotaWatch.js';
 import { Metrics } from './core/metrics.js';
 import type { Config } from './config/types.js';
 import type { NetworkState } from './core/route.js';
@@ -29,6 +32,10 @@ export interface App {
   health: HealthRegistry;
   cache: DiskCache<SearchResponse>;
   logs: RingLog;
+  stats: StatsStore;
+  accessKeys: AccessKeyStore;
+  /** 官方额度刷新规则与登录核对记录（quota-watch.json） */
+  quotaWatch: QuotaWatchStore;
   metrics: Metrics;
   engine: SearchEngine;
   network(force?: boolean): Promise<NetworkState>;
@@ -55,10 +62,15 @@ export async function createApp(
   }
   let providers = buildProviders(loaded.config);
 
+  // 官方刷新规则与核对记录独立于本地账本：它跟厂商控制台的周期/续期日走，不跟本机自然月走。
+  // 先于账本初始化，把规则解析器交给账本，让「已用/额度余量」也按官方刷新时刻滚零；
+  // 预算花费与月统计仍走自然月，不受此处影响。
+  const quotaWatch = new QuotaWatchStore(join(baseDir, 'quota-watch.json'));
   const ledger = new QuotaLedger(join(baseDir, 'usage.json'), {
     monthlyCny: loaded.config.policy.budget.monthlyCny,
     totalCny: loaded.config.policy.budget.totalCny,
     policy: loaded.config.policy.mode,
+    cycleResolver: (id) => quotaWatch.resetRuleFor(id),
   });
   // 冷却落盘：一把 key 撞了额度/限流，重启之后仍然该歇着。
   // 路径放在 baseDir 下，和 usage.json 一样属于「这台机器的运行状态」
@@ -69,7 +81,10 @@ export async function createApp(
     join(baseDir, 'cache'),
     loaded.config.cache.ttlSec,
   );
-  const logs = new RingLog(50);
+  // 日志 ring 提到 200：监控页筛选/看瀑布需要更多上下文，仍只放内存
+  const logs = new RingLog(200);
+  const stats = new StatsStore(join(baseDir, 'stats'));
+  const accessKeys = new AccessKeyStore(join(baseDir, 'keys.json'));
   const metrics = new Metrics();
 
   // providers.<id>.proxy 写的自定义代理也要探活，否则路由只能拿默认代理的状态
@@ -101,6 +116,7 @@ export async function createApp(
     cache,
     metrics,
     logs,
+    stats,
   });
 
   // 重载路径只有这一处：手调 reload() 和 mtime 监听都走它，
@@ -165,6 +181,9 @@ export async function createApp(
     health,
     cache,
     logs,
+    stats,
+    accessKeys,
+    quotaWatch,
     metrics,
     engine,
     network,
@@ -173,7 +192,9 @@ export async function createApp(
       // Jina Reader 的 key 要跟着引擎走：用户只用 keys: [...] 配置时，
       // cfg.providers.jina.key 是空的，兜底会退回匿名限流；反过来把多把 key
       // 塞进 key 时，整串会被当成一个 Bearer token 发出去
-      const jinaKey = providers.find((rt) => rt.provider.id === 'jina')?.key;
+      // 只有启用中的 jina 才带 key：停用/取消 Jina 后，super_fetch 的 Jina Reader 兜底也不该继续
+      // 用这把可能已透支的 key 去请求（搜索额度与 Reader 兜底共用同一把 key/余额）
+      const jinaKey = providers.find((rt) => rt.provider.id === 'jina' && rt.enabled)?.key;
       return {
         mode: 'markdown',
         maxChars: 20_000,

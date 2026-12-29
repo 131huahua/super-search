@@ -552,7 +552,7 @@ describe('阶段 3：登录态/搜索方式/源开关参数与展示', () => {
       login_fallback: '登录态不可用，已回退匿名：小红书未登录',
     };
     const text = formatCommunity(res);
-    expect(text).toContain('登录态 匿名（可选登录）');
+    expect(text).toContain('登录要求 不强制登录（登录更佳）');
     expect(text).toContain('登录态不可用，已回退匿名');
   });
 

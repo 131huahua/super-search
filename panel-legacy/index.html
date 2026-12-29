@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super Search — 聚合搜索网关</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" aria-label="主导航">
+    <div class="brand-block">
+      <div class="brand-mark" aria-hidden="true">SS</div>
+      <div>
+        <div class="brand">SUPER<span>SEARCH</span></div>
+        <p class="rail-sub">聚合搜索 · 超聚合网关</p>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="页面" aria-orientation="vertical">
+      <button class="tab active" type="button" role="tab" data-tab="home" aria-selected="true">
+        <span class="tab-no">01</span><span class="tab-name">首页</span><span class="tab-right"><span class="tab-en">HOME</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="overview" aria-selected="false">
+        <span class="tab-no">02</span><span class="tab-name">总览</span><span class="tab-right"><span class="tab-en">OVERVIEW</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">
+        <span class="tab-no">03</span><span class="tab-name">设置</span><span class="tab-right"><span class="tab-en">SETTINGS</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="engines" aria-selected="false">
+        <span class="tab-no">04</span><span class="tab-name">引擎</span><span class="tab-right"><span class="tab-en">ENGINES</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="community" aria-selected="false">
+        <span class="tab-no">05</span><span class="tab-name">社区搜索</span><span class="tab-right"><span class="tab-en">COMMUNITY</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="life" aria-selected="false">
+        <span class="tab-no">06</span><span class="tab-name">生活服务</span><span class="tab-right"><span class="tab-en">LIFE</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="sources" aria-selected="false">
+        <span class="tab-no">07</span><span class="tab-name">源目录</span>
+        <span class="tab-right"><span class="tab-en">SOURCES</span><span id="rail-source-count" class="nav-count" aria-label="源数量">—</span></span>
+      </button>
+      <button class="tab" type="button" role="tab" data-tab="advanced" aria-selected="false">
+        <span class="tab-no">08</span><span class="tab-name">监控与接入</span><span class="tab-right"><span class="tab-en">OPS</span></span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <div id="rail-status" class="rail-status">正在连接网关…</div>
+      <label class="token rail-lang">界面语言
+        <select id="lang-select" aria-label="界面语言">
+          <option value="zh">中文</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <button id="invert" class="ghost" type="button" aria-label="切换明暗主题">反色</button>
+    </div>
+  </aside>
+
+  <div class="stage">
+    <header class="topbar">
+      <div class="topbar-title">SEARCH GATEWAY / 控制台</div>
+      <div class="meta num" id="meta">—</div>
+    </header>
+
+    <main>
+      <!-- 01 首页：只放查询与结果 -->
+      <div data-panel="home">
+        <section class="hero hero-main">
+          <div class="kicker">01 — SEARCH</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>把问题扔进<br><em>一整张搜索网。</em></h1>
+              <p class="lede">多引擎聚合 · 语言 × 出口两层路由 · 社区 / 社交 / 视频统一入口</p>
+            </div>
+            <div class="hero-note">
+              <p>输入关键词回车即可搜索；需要看状态、引擎配置或社区/源目录，请从左侧切换页面。</p>
+              <p class="mono-note">MCP <span id="hero-mcp"></span></p>
+            </div>
+          </div>
+
+          <form id="search-form" class="command-bar" aria-label="全网搜索">
+            <input id="q" type="search" placeholder="输入查询，回车开始…" autocomplete="off" aria-label="查询">
+            <select id="lang" aria-label="语言">
+              <option value="">自动语言</option>
+              <option value="zh">中文</option>
+              <option value="en">英文</option>
+            </select>
+            <label class="inline">条数
+              <input id="max" class="num" type="number" min="1" max="30" step="1" value="10" aria-label="返回条数">
+            </label>
+            <select id="fresh" aria-label="时间范围">
+              <option value="">不限时间</option>
+              <option value="day">一天内</option>
+              <option value="week">一周内</option>
+              <option value="month">一月内</option>
+              <option value="year">一年内</option>
+            </select>
+            <button class="solid" type="submit">搜索</button>
+            <span id="search-state" class="hint" role="status"></span>
+          </form>
+        </section>
+
+        <section class="results-section" aria-label="全网搜索结果">
+          <div id="search-meta" class="search-meta">还没有搜索。第一条查询会出现在这里。</div>
+          <ol id="results" class="results"></ol>
+        </section>
+      </div>
+
+      <!-- 02 总览：状态、预算与配置 -->
+      <div data-panel="overview" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">02 — OVERVIEW</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>网关的<br><em>实时体温。</em></h1>
+              <p class="lede">网关状态、在线引擎、接入源与本月花费；网络、预算、权重等设置请到左侧「设置」页。</p>
+            </div>
+          </div>
+          <div class="hero-stats" aria-label="网关概览">
+            <div class="stat">
+              <span class="stat-label">在线引擎</span>
+              <strong id="hero-engines" class="stat-num">—</strong>
+              <span class="stat-note">已启用 / 全部</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">接入源</span>
+              <strong id="hero-sources" class="stat-num">—</strong>
+              <span class="stat-note">Web 引擎 + 社区平台</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">社区平台</span>
+              <strong id="hero-platforms" class="stat-num">—</strong>
+              <span class="stat-note">默认池 / 全部</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">本月花费</span>
+              <strong id="hero-spend" class="stat-num">—</strong>
+              <span class="stat-note">受月限额与总闸约束</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="row three control-grid" aria-label="运行状态">
+          <div class="block">
+            <h2><span class="h-no">A</span> 网络与浏览器</h2>
+            <div id="overview-net" class="kv">—</div>
+          </div>
+          <div class="block">
+            <h2><span class="h-no">B</span> 引擎健康</h2>
+            <div id="overview-health" class="kv">—</div>
+          </div>
+          <div class="block">
+            <h2><span class="h-no">C</span> 账本与运行</h2>
+            <div id="overview-ledger" class="kv">—</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 03 设置：网络/预算/配置/权重/引擎偏好/社区/语言 -->
+      <div data-panel="settings" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">03 — SETTINGS</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>把网关调成<br><em>你要的样子。</em></h1>
+              <p class="lede">网络出口、付费策略、排序权重、引擎偏好与社区开关集中在这里，保存后立即生效。</p>
+            </div>
+            <div class="hero-note">
+              <p>状态与花费在「总览」页；这里只放可调项，改完记得点对应的保存按钮。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="row three control-grid" aria-label="网络与预算">
+          <div class="block">
+            <h2><span class="h-no">A</span> 网络</h2>
+            <div id="network" class="kv">—</div>
+            <div id="browser-capability" class="kv">—</div>
+            <div class="controls">
+              <label class="check"><input id="proxy-master" type="checkbox"> 梯子总开关（关闭=仅直连）</label>
+            </div>
+            <div class="controls">
+              <label>出口模式
+                <select id="net-mode">
+                  <option value="auto">自动（按引擎选择）</option>
+                  <option value="direct-only">仅直连</option>
+                  <option value="proxy-only">仅代理</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">每个源默认走直连还是梯子见源目录；关闭梯子总开关后，需要代理的 Web 引擎与社区平台会跳过并说明原因。</p>
+          </div>
+
+          <div class="block">
+            <h2><span class="h-no">B</span> 付费策略</h2>
+            <div class="controls radio-row">
+              <label><input type="radio" name="policy" value="free-only"> 免费优先</label>
+              <label><input type="radio" name="policy" value="allow-paid"> 可转付费</label>
+            </div>
+            <div class="controls">
+              <label>月限额 ¥<input id="monthly-cny" class="num" type="number" min="0" step="1"></label>
+            </div>
+            <div id="spent" class="num spent-line">—</div>
+            <p class="hint">月限额按自然月统计，每月 1 号归零；填 0 表示不限制。</p>
+            <details class="fold">
+              <summary>更多预算设置</summary>
+              <div class="controls">
+                <label>累计总闸 ¥<input id="total-cny" class="num" type="number" min="0" step="1"></label>
+              </div>
+              <p class="hint">累计总闸量的是历史总花费，只涨不降，越用越紧；默认 0＝不限制。</p>
+            </details>
+            <div id="budget-banner" hidden></div>
+          </div>
+
+          <div class="block">
+            <h2><span class="h-no">C</span> 配置</h2>
+            <div id="config-path" class="kv">—</div>
+            <div class="controls">
+              <button id="save" class="solid" type="button">保存并生效</button>
+              <span id="save-state" class="hint" role="status"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="row prefs-grid" aria-label="搜索偏好">
+          <div class="block">
+            <h2><span class="h-no">D</span> 排序权重</h2>
+            <div class="controls">
+              <label>预设
+                <select id="weight-preset" aria-label="排序权重预设"></select>
+              </label>
+            </div>
+            <p id="weight-preset-note" class="hint">—</p>
+            <div class="controls weight-inputs">
+              <label>rank <input id="w-rank" class="num" type="number" min="0" step="0.01" aria-label="rank 权重"></label>
+              <label>consensus <input id="w-consensus" class="num" type="number" min="0" step="0.01" aria-label="consensus 权重"></label>
+              <label>trust <input id="w-trust" class="num" type="number" min="0" step="0.01" aria-label="trust 权重"></label>
+              <label>freshness <input id="w-freshness" class="num" type="number" min="0" step="0.01" aria-label="freshness 权重"></label>
+            </div>
+            <p class="hint">选预设自动填四格；手改任意一格切换为 custom。单次搜索可用 weight_preset / weights 覆盖。</p>
+          </div>
+          <div class="block">
+            <h2><span class="h-no">E</span> 引擎偏好与并发</h2>
+            <div class="controls">
+              <label>默认优先引擎
+                <input id="prefer-engines" type="text" placeholder="如 exa,deepseek（按顺序，逗号分隔）" aria-label="默认优先引擎">
+              </label>
+            </div>
+            <div class="controls">
+              <label>每次最多并行
+                <input id="max-providers" class="num" type="number" min="1" max="8" step="1" aria-label="每次最多并行引擎数">
+              </label>
+            </div>
+            <p class="hint">优先引擎指定即优先（仍受出口与额度闸门约束）；并发默认 3、上限 8。</p>
+            <div class="controls">
+              <button id="prefs-save" class="solid" type="button">保存偏好并生效</button>
+              <span id="prefs-save-state" class="hint" role="status"></span>
+            </div>
+          </div>
+          <div class="block">
+            <h2><span class="h-no">F</span> 社区</h2>
+            <div class="controls">
+              <label class="check"><input id="intent-auto" type="checkbox"> 按意图自动带社区（口碑 / 评价 / 避坑…）</label>
+            </div>
+            <div class="controls">
+              <label>兜底平台（判断层没命中时）
+                <input id="intent-platforms" type="text" placeholder="如 zhihu,weibo（逗号分隔平台 id）" aria-label="意图自动带社区的兜底平台">
+              </label>
+            </div>
+            <div class="controls">
+              <label>禁用的社区平台
+                <input id="disabled-platforms" type="text" placeholder="逗号分隔平台 id，留空=不禁用" aria-label="禁用的社区平台">
+              </label>
+            </div>
+            <p class="hint">判断层：口碑/评价/避坑类查询先按「查询主题 × 平台主分类/标签」自动判断去哪些社区和顺序（例：小米14 口碑 → 酷安(数码/硬件·手机) 先，小红书(生活/消费·测评/种草) 次但必须登录会被匿名跳过）；分类/地区/出口可在社区状态表里改。判断不出主题时才用上面的兜底平台。「禁用的社区平台」是全局黑名单：填进去的平台在源目录显示已禁用，默认池和显式点名都会跳过。</p>
+          </div>
+        </section>
+        <section class="row" aria-label="语言设置">
+          <div class="block">
+            <h2><span class="h-no">G</span> 界面语言</h2>
+            <div class="controls">
+              <label>显示语言
+                <select id="lang-select-settings" aria-label="界面语言">
+                  <option value="zh">中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+            </div>
+            <p class="hint">整页切换：要么全中文，要么全英文；选择会记在本机浏览器里。</p>
+          </div>
+        </section>
+      </div>
+
+      <!-- 04 引擎：顶层引擎矩阵；子引擎收进详情抽屉 -->
+      <div data-panel="engines" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">04 — ENGINES</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>顶层引擎，<br><em>一层管完。</em></h1>
+              <p class="lede">FreeSearch 这类聚合引擎的子引擎不再平铺在矩阵里：父行只有一个「全部启用」开关，单个子引擎的禁用与启用在其右侧详情页里。</p>
+            </div>
+            <div class="hero-note">
+              <p>实心点＝语言相关度；额度用完会自动降级到匿名档（支持的话）。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="matrix-section" aria-label="引擎矩阵">
+          <div class="section-head">
+            <div>
+              <div class="kicker">ENGINE MATRIX</div>
+              <h2>引擎矩阵</h2>
+            </div>
+            <div class="section-actions">
+              <button id="engines-save" class="solid" type="button">保存并生效</button>
+              <span id="engines-save-state" class="hint" role="status"></span>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table id="matrix">
+              <thead>
+                <tr>
+                  <th>引擎</th><th>中文</th><th>英文</th><th>出口</th>
+                  <th>额度</th><th>状态</th><th>启用</th><th>KEY</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- 05 社区 / 社交搜索 -->
+      <!-- 05 社区 / 社交：只展示平台状态（搜索走 MCP super_community_search / POST /api/community/search） -->
+      <div data-panel="community" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">05 — COMMUNITY &amp; SOCIAL</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>社区里的<br><em>一手声音。</em></h1>
+              <p class="lede">酷安 · 小红书 · Linux.do · 抖音 · 微博 · 知乎 · B站 · X … 这里看平台状态、登录态与出口；搜索请走 MCP <code>super_community_search</code> 或 <code>POST /api/community/search</code>。</p>
+            </div>
+            <div class="hero-note">
+              <p>社区 / 社交 / 视频平台统一从源目录读取；登录态、出口与启停都在下方状态表里维护。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="matrix-section" aria-label="社区平台状态">
+          <div class="section-head">
+            <div>
+              <div class="kicker">COMMUNITY STATUS</div>
+              <h2>社区平台状态</h2>
+            </div>
+            <div class="section-actions">
+              <span id="community-summary" class="hint" role="status"></span>
+              <span id="community-state" class="hint" role="status"></span>
+            </div>
+          </div>
+          <p class="hint">默认池（first）是普通查询按意图自动带社区时默认使用的平台；optional / experimental 需显式点名。启用/禁用与意图平台在「设置 → 社区」里改。</p>
+          <div class="table-scroll">
+            <table id="community-matrix">
+              <thead>
+                <tr>
+                  <th>平台</th><th>主分类</th><th>标签</th><th>地区</th>
+                  <th>出口</th><th>登录态</th><th>层级</th><th>状态</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- 06 生活服务 -->
+      <!-- 06 生活服务：只展示状态/配额/次数/消费（调用走 MCP super_life / POST /api/life） -->
+      <div data-panel="life" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">06 — LIFE SERVICES</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>出门服务，<br><em>看状态就够了。</em></h1>
+              <p class="lede">12306 查票/中转/起售/选车 · 滴滴估价 · 高德周边/路线 · 手机定位与地理编码；这里只放状态、官方配额、调用次数与次数上限，调用走 MCP <code>super_life</code> 或 <code>POST /api/life</code>。</p>
+            </div>
+            <div class="hero-note">
+              <p>配额与单价按官网公开说明：高德个人认证日配额与 30 元/万次、滴滴 MCP 文档、12306 公开接口；次数与消费记入同一本额度账本。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="matrix-section" aria-label="生活服务矩阵">
+          <div class="section-head">
+            <div>
+              <div class="kicker">LIFE MATRIX</div>
+              <h2>生活服务矩阵</h2>
+            </div>
+            <div class="section-actions">
+              <button id="life-save" class="solid" type="button">保存并生效</button>
+              <span id="life-save-state" class="hint" role="status"></span>
+            </div>
+          </div>
+          <p class="hint">KEY：滴滴 Key 填在 taxi 行；高德 Key 填在 nearby 行（location / route 共用）；留空则继续用环境变量或 HKCU 里的 AMAP_KEY / DIDI_MCP_KEY。次数上限留空用官网默认（高德个人认证：周边 100/日、地理编码与路径规划 5000/日），填 0 = 停用；超出免费额度后按官网单价记账（路径/地理 ¥0.003/次，搜索 ¥0.003/次）。改完点右上角「保存并生效」。</p>
+          <div class="table-scroll">
+            <table id="life-matrix">
+              <thead>
+                <tr>
+                  <th>服务</th><th>出口</th><th>官网配额 / 单价</th><th>调用次数</th>
+                  <th>次数上限</th><th>状态</th><th>启用</th><th>KEY</th><th>说明</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- 07 源目录 -->
+      <div data-panel="sources" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">07 — SOURCE CATALOG</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>一张表，<br><em>看清所有入口。</em></h1>
+              <p class="lede">Web 引擎、社区、社交、视频平台的能力、工具链与登录要求。点任意一行查看详情。</p>
+            </div>
+            <div class="hero-note">
+              <p>以后新增抖音、微博、知乎之类的平台，只改 <code>platforms.json</code>，这里会自动出现。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="sources-workbench" aria-label="源目录">
+          <div class="source-toolbar">
+            <input id="source-search" type="search" placeholder="筛选 id / 名称 / 能力…" autocomplete="off" aria-label="筛选源">
+            <select id="source-kind" aria-label="按类型筛选">
+              <option value="">全部类型</option>
+            </select>
+            <select id="source-tier" aria-label="按层级筛选">
+              <option value="">全部层级</option>
+              <option value="first">first 默认池</option>
+              <option value="optional">optional 点名</option>
+              <option value="experimental">experimental 实验</option>
+            </select>
+            <label class="inline check"><input id="source-only-enabled" type="checkbox"> 仅启用</label>
+            <span id="sources-count" class="hint" role="status"></span>
+          </div>
+          <div id="source-layers" class="badge-row source-layers" aria-label="按层筛选"></div>
+          <div id="sources-warnings" class="sources-warnings" hidden></div>
+          <div id="sources-list" class="sources-list" aria-live="polite"></div>
+        </section>
+      </div>
+
+      <!-- 08 监控与接入 -->
+      <div data-panel="advanced" hidden>
+        <section class="hero hero-compact">
+          <div class="kicker">08 — OBSERVABILITY &amp; ACCESS</div>
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <h1>监控、配额，<br><em>以及接入。</em></h1>
+              <p class="lede">指标、调用日志与 MCP 接入片段集中在这里；进程重启后内存指标清零。</p>
+            </div>
+          </div>
+        </section>
+
+        <section aria-label="指标">
+          <div class="section-head">
+            <div><div class="kicker">METRICS</div><h2>指标</h2></div>
+          </div>
+          <div id="metrics-summary" class="kv metrics-summary">—</div>
+          <div class="table-scroll">
+            <table id="metrics">
+              <thead>
+                <tr>
+                  <th>引擎</th><th>调用</th><th>成功</th><th>失败</th>
+                  <th>p50</th><th>p90</th><th>p99</th><th>最大</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="metrics-skips" class="hint"></div>
+          <p class="hint">延迟只统计成功调用；进程重启后清零。</p>
+        </section>
+
+        <section id="access" aria-label="接入">
+          <div class="section-head">
+            <div><div class="kicker">CONNECT</div><h2>接入</h2></div>
+            <p class="hint" id="access-hint">连同一个常驻进程即可，额度账本与缓存只有一份。</p>
+          </div>
+          <div class="access-grid" id="access-blocks"></div>
+        </section>
+
+        <section aria-label="调用日志">
+          <div class="section-head">
+            <div><div class="kicker">LOG</div><h2>调用日志</h2></div>
+          </div>
+          <div class="table-scroll">
+            <table id="logs">
+              <thead>
+                <tr><th>时间</th><th>查询</th><th>语言</th><th>使用</th><th>跳过</th><th>费用</th><th>耗时</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer>
+      <span class="foot-item">MCP <code id="mcp-url"></code></span>
+      <span class="foot-item">FreeSearch 内置引擎 <span id="instances" class="num">进程内</span></span>
+      <label class="token">令牌 <input id="token" type="password" placeholder="仅在配置了 authToken 时需要"></label>
+    </footer>
+  </div>
+</div>
+
+<!-- 详情抽屉（二级界面）：源详情 / 引擎与子引擎管理 -->
+<div id="drawer-scrim" class="drawer-scrim" hidden></div>
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+  <div class="drawer-head">
+    <div>
+      <div class="kicker" id="drawer-kicker">SOURCE</div>
+      <h2 id="drawer-title">—</h2>
+    </div>
+    <button id="drawer-close" class="ghost icon-btn" type="button" aria-label="关闭详情">关闭</button>
+  </div>
+  <div id="drawer-body" class="drawer-body"></div>
+</aside>
+
+<script src="/i18n.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

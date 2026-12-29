@@ -234,6 +234,18 @@ export const COMMUNITY_INPUT = buildCommunityInput();
  * 统一放进 <untrusted-web-content> 边界。读不到正文的条目明确写「未读到正文」，
  * 避免模型把摘要当已读内容。
  */
+/**
+ * 社区搜索结果里的登录要求文案：对外两档「不强制登录 / 必须登录」，细分提示保留原策略。
+ * 输入 block（login_mode 内部三态 + login_used）；输出中文标签。
+ */
+function formatCommunityLogin(block: { login_mode?: string; login_used?: boolean }): string {
+  if (block.login_mode === 'required') return '必须登录';
+  if (block.login_mode === 'optional') {
+    return block.login_used ? '不强制登录（已用登录态）' : '不强制登录（登录更佳）';
+  }
+  return '不强制登录（免登录）';
+}
+
 export function formatCommunity(r: CommunitySearchResponse): string {
   const s = r.summary;
   const lines: string[] = [];
@@ -259,17 +271,10 @@ export function formatCommunity(r: CommunitySearchResponse): string {
     anyPlatformOk = true;
     const readOk = block.results.filter((x) => x.read?.status === 'ok').length;
     const readFail = block.results.filter((x) => x.read?.status === 'failed').length;
-    const loginText =
-      block.login_mode === 'optional'
-        ? block.login_used
-          ? '已用登录态'
-          : '匿名（可选登录）'
-        : block.login_mode === 'required'
-          ? '必须登录'
-          : '免登录';
+    const loginText = formatCommunityLogin(block);
     lines.push(
       `- [${id}] ${block.name}：${block.count} 条（via ${block.search_via}）` +
-        ` ｜ 登录态 ${loginText}` +
+        ` ｜ 登录要求 ${loginText}` +
         (block.login_fallback ? ` ｜ ${block.login_fallback}` : '') +
         ` ｜ 读到正文 ${readOk}，失败 ${readFail}${block.error ? ` ｜ ${block.error}` : ''}`,
     );
@@ -370,15 +375,8 @@ export function formatCommunityPreview(r: CommunitySearchResponse): string {
       lines.push(`- [${id}] ${block.name}：失败（${block.error ?? '未知错误'}）`);
       continue;
     }
-    const loginText =
-      block.login_mode === 'optional'
-        ? block.login_used
-          ? '已用登录态'
-          : '匿名（可选登录）'
-        : block.login_mode === 'required'
-          ? '必须登录'
-          : '免登录';
-    lines.push(`- [${id}] ${block.name}：${block.count} 条 ｜ ${loginText}`);
+    const loginText = formatCommunityLogin(block);
+    lines.push(`- [${id}] ${block.name}：${block.count} 条 ｜ 登录要求 ${loginText}`);
     if (block.results.length === 0) continue;
     body.push(`【${id} ${block.name}】`);
     block.results.forEach((item, index) => {
@@ -541,6 +539,48 @@ const METRICS_OUTPUT = z.object({
   ),
 });
 
+/** 官方额度刷新记录：与 HTTP /api/status 的 quotaWatch 同结构（camelCase 字段，双语文案）。 */
+const QUOTA_BILINGUAL_OUTPUT = z.object({ zh: z.string(), en: z.string() });
+const QUOTA_REMINDER_OUTPUT = z.object({
+  level: z.string(),
+  provider: z.string(),
+  name: QUOTA_BILINGUAL_OUTPUT,
+  message: QUOTA_BILINGUAL_OUTPUT,
+  resetAt: z.string().optional(),
+  resetLabel: QUOTA_BILINGUAL_OUTPUT,
+});
+const QUOTA_WATCH_OUTPUT = z.object({
+  generatedAt: z.string(),
+  entries: z.array(
+    z.object({
+      provider: z.string(),
+      name: QUOTA_BILINGUAL_OUTPUT,
+      cycle: z.string(),
+      accountScope: z.string(),
+      resetRule: z
+        .object({
+          type: z.string(),
+          day: z.number().optional(),
+          hour: z.number().optional(),
+          minute: z.number().optional(),
+          timeZone: z.string().optional(),
+          at: z.string().optional(),
+        })
+        .optional(),
+      resetLabel: QUOTA_BILINGUAL_OUTPUT,
+      note: QUOTA_BILINGUAL_OUTPUT,
+      source: z.string(),
+      nextResetAt: z.string().optional(),
+      lastResetAt: z.string().optional(),
+      state: z.string(),
+      checkedAt: z.string().optional(),
+      lastKnownRemaining: QUOTA_BILINGUAL_OUTPUT.optional(),
+      reminder: QUOTA_REMINDER_OUTPUT.optional(),
+    }),
+  ),
+  reminders: z.array(QUOTA_REMINDER_OUTPUT),
+});
+
 export const STATUS_OUTPUT = {
   network: NETWORK_SHAPE,
   policy: z.object({
@@ -574,6 +614,9 @@ export const STATUS_OUTPUT = {
         // 2026-12-24 阶段 2：调用次数统计（月/累计）与日/月次数上限
         monthCalls: z.number(),
         totalCalls: z.number(),
+        // 官方额度周期内次数与周期起点（按各引擎官方刷新规则滚零，不是自然月）
+        cycleCalls: z.number().optional(),
+        cycleStartAt: z.string().optional(),
         limitDaily: z.number().optional(),
         limitMonthly: z.number().optional(),
         daySpentCny: z.number(),
@@ -597,6 +640,8 @@ export const STATUS_OUTPUT = {
     system: z.array(z.object({ name: z.string(), executable: z.string() })),
     note: z.string(),
   }),
+  // 官方额度刷新规则、下次刷新时间与登录核对提醒；旧状态对象缺省时给空集合兜底
+  quota_watch: QUOTA_WATCH_OUTPUT,
 };
 
 /** 三个工具都只读外部世界、不改本机状态；openWorldHint 表示结果取决于外部内容 */
@@ -615,7 +660,13 @@ export async function collectStatus(app: App) {
   const metrics = app.metrics.snapshot();
   // 浏览器能力层：检测 ego-browser / 系统 Chrome/Edge，社区浏览器步骤需要 ego 能力
   const browser = detectBrowserCapabilities();
-  return { cfg, net, rows, metrics, browser };
+  // 官方额度刷新记录：测试替身可能没有 quotaWatch，仍给结构化输出一个合法空壳
+  const quotaWatch = app.quotaWatch?.snapshot() ?? {
+    generatedAt: new Date().toISOString(),
+    entries: [],
+    reminders: [],
+  };
+  return { cfg, net, rows, metrics, browser, quotaWatch };
 }
 
 /**
@@ -630,6 +681,12 @@ export function statusPayload(
   status: Awaited<ReturnType<typeof collectStatus>>,
 ): Record<string, unknown> {
   const { cfg, net, rows, metrics } = status;
+  // 旧调用方/测试替身传入的 status 可能没有 quotaWatch；outputSchema 要求该键必须存在
+  const quotaWatch = (status as { quotaWatch?: unknown }).quotaWatch ?? {
+    generatedAt: new Date().toISOString(),
+    entries: [],
+    reminders: [],
+  };
   return {
     // 自定义代理的键是原始 URL，可能带 user:pass；状态输出会进模型上下文
     network: redactedNetwork(net),
@@ -664,6 +721,8 @@ export function statusPayload(
         dayCalls: snap.dayCalls,
         monthCalls: snap.monthCalls ?? 0,
         totalCalls: snap.totalCalls ?? 0,
+        ...(snap.cycleCalls !== undefined ? { cycleCalls: snap.cycleCalls } : {}),
+        ...(snap.cycleStartAt !== undefined ? { cycleStartAt: snap.cycleStartAt } : {}),
         ...(snap.limitDaily !== undefined ? { limitDaily: snap.limitDaily } : {}),
         ...(snap.limitMonthly !== undefined ? { limitMonthly: snap.limitMonthly } : {}),
         daySpentCny: snap.daySpentCny,
@@ -695,6 +754,7 @@ export function statusPayload(
         note: b.note,
       };
     })(),
+    quota_watch: quotaWatch,
   };
 }
 
@@ -1061,8 +1121,9 @@ export function createMcpServer(app: App): McpServer {
     {
       title: 'Search bus status',
       description:
-        '查看搜索总线状态：双出口可达性、各引擎的语言档位与出口、额度余量、冷却原因、累计花费、浏览器能力与 FreeSearch 引擎状态。' +
-        ' / Bus status: egress reachability, per-engine language grade and egress, remaining quota, cooldown reason, cumulative spend, daemon health.',
+        '查看搜索总线状态：双出口可达性、各引擎的语言档位与出口、额度余量、冷却原因、累计花费、浏览器能力与 FreeSearch 引擎状态；' +
+        '并给出各引擎官方额度刷新规则与「到期/临近/待登录核对」提醒（quota_watch）。' +
+        ' / Bus status: egress reachability, per-engine language grade and egress, remaining quota, cooldown reason, cumulative spend, daemon health, official quota reset schedule and verification reminders.',
       inputSchema: {
         verbose: z
           .boolean()
@@ -1074,7 +1135,7 @@ export function createMcpServer(app: App): McpServer {
     },
     async (args) => {
       const status = await collectStatus(app);
-      const { cfg, net, rows, metrics } = status;
+      const { cfg, net, rows, metrics, quotaWatch } = status;
 
       const enabledCount = rows.filter((r) => r.rt.enabled).length;
       const cooling = rows.filter((r) => r.health.coolForMs > 0).length;
@@ -1098,6 +1159,29 @@ export function createMcpServer(app: App): McpServer {
           ` ｜ 缓存 ${metrics.searches.cached} ｜ 合并 ${metrics.searches.coalesced}）` +
           ` ｜ 运行 ${metrics.uptimeSec}s`,
       );
+      // 官方额度刷新提醒：提醒文案放在文本块里，任何只看文本的 AI 也能看到「该登录官方控制台核对了」
+      if (quotaWatch.entries.length > 0) {
+        const tagOf = (level: string): string =>
+          level === 'due' ? '已刷新待核对' : level === 'soon' ? '即将刷新' : '待登录核对';
+        lines.push(
+          quotaWatch.reminders.length > 0
+            ? `官方额度刷新提醒：${quotaWatch.reminders
+                .map((r) => `${r.name.zh}（${tagOf(r.level)}）`)
+                .join('；')}`
+            : '官方额度刷新提醒：当前没有到期/临近刷新或待登录核对的引擎',
+        );
+        for (const r of quotaWatch.reminders.slice(0, 8)) lines.push(`  · ${r.message.zh}`);
+        lines.push(
+          `  官方刷新规则：${quotaWatch.entries
+            .map((e) => `${e.name.zh} ${e.resetLabel.zh}`)
+            .join('；')}`,
+        );
+        if (quotaWatch.reminders.length > 0) {
+          lines.push(
+            '  核对后写回：POST /api/quota-watch/check {"provider":"<id>","remaining":"<官方剩余额度>"}（有新刷新规则时可同时带 resetDay/resetRule）',
+          );
+        }
+      }
 
       if (args.verbose) {
         lines.push('');

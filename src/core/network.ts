@@ -7,6 +7,18 @@ const TTL_DOWN_MS = 5_000;
 
 let cached: { at: number; ttl: number; mode: string; state: NetworkState } | null = null;
 
+/** 最近一次双路探活的耗时/结果（仅用于状态展示，不参与路由判断）。 */
+export interface ProbeInfo {
+  direct: { url: string; ok: boolean; latencyMs: number };
+  proxy: { url: string; ok: boolean; latencyMs: number };
+}
+let lastProbeInfo: ProbeInfo | null = null;
+
+/** 取最近一次探活信息（副本）；还没探过返回 null。输入无；输出 ProbeInfo|null。 */
+export function getProbeInfo(): ProbeInfo | null {
+  return lastProbeInfo ? structuredClone(lastProbeInfo) : null;
+}
+
 /**
  * 构造 ProxyAgent；URL 不合法就返回 null。
  * ProxyAgent 内部会 `new URL(uri)`，手写地址漏掉 scheme 时直接抛 —— 而这个函数
@@ -27,7 +39,8 @@ async function reachableOnce(
   dispatcher: Agent | ProxyAgent,
   timeoutMs: number,
   outer?: AbortSignal,
-): Promise<boolean> {
+): Promise<{ ok: boolean; latencyMs: number }> {
+  const started = Date.now();
   try {
     const timeout = AbortSignal.timeout(timeoutMs);
     const res = await undiciFetch(url, {
@@ -39,9 +52,9 @@ async function reachableOnce(
     // 不消费也不 cancel 的话，undici 里这条连接会一直挂着，
     // 后面的 agent.close() 要等它超时，探活整体变慢
     await res.body?.cancel().catch(() => {});
-    return res.status > 0 && res.status < 400;
+    return { ok: res.status > 0 && res.status < 400, latencyMs: Date.now() - started };
   } catch {
-    return false;
+    return { ok: false, latencyMs: Date.now() - started };
   }
 }
 
@@ -90,17 +103,18 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** 单次失败可能只是握手抖动，重试一次再判死。 */
+/** 单次失败可能只是握手抖动，重试一次再判死。返回最后一次的 ok 与耗时。 */
 async function reachable(
   url: string,
   dispatcher: Agent | ProxyAgent,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<boolean> {
-  if (await reachableOnce(url, dispatcher, timeoutMs, signal)) return true;
-  if (signal?.aborted) return false;
+): Promise<{ ok: boolean; latencyMs: number }> {
+  const first = await reachableOnce(url, dispatcher, timeoutMs, signal);
+  if (first.ok) return first;
+  if (signal?.aborted) return first;
   await abortableDelay(400, signal);
-  if (signal?.aborted) return false;
+  if (signal?.aborted) return first;
   return reachableOnce(url, dispatcher, timeoutMs, signal);
 }
 
@@ -151,14 +165,20 @@ export async function probeNetwork(
 
   // 模式已经否掉的那条腿不必探：direct-only 下还去探代理，代理地址若是黑洞
   // 就要白等两轮超时，而结果反正会被丢弃
-  const [directOk, proxyOk] = await Promise.all([
+  const [directRes, proxyRes] = await Promise.all([
     mode === 'proxy-only'
-      ? Promise.resolve(false)
+      ? Promise.resolve({ ok: false, latencyMs: 0 })
       : reachable(cfg.network.probe.direct, directAgent, timeoutMs, opts.signal),
     proxyAgent && mode !== 'direct-only'
       ? reachable(cfg.network.probe.proxy, proxyAgent, timeoutMs, opts.signal)
-      : Promise.resolve(false),
+      : Promise.resolve({ ok: false, latencyMs: 0 }),
   ]);
+  const directOk = directRes.ok;
+  const proxyOk = proxyRes.ok;
+  lastProbeInfo = {
+    direct: { url: cfg.network.probe.direct, ok: directOk, latencyMs: directRes.latencyMs },
+    proxy: { url: cfg.network.probe.proxy, ok: proxyOk, latencyMs: proxyRes.latencyMs },
+  };
 
   const proxies: Record<string, boolean> = {};
   // 并行探：串行时每个黑洞代理要吃掉一次超时，三个自定义代理就能把首次搜索拖过 6 秒
@@ -173,7 +193,7 @@ export async function probeNetwork(
           return;
         }
         try {
-          proxies[url] = await reachable(cfg.network.probe.proxy, agent, timeoutMs, opts.signal);
+          proxies[url] = (await reachable(cfg.network.probe.proxy, agent, timeoutMs, opts.signal)).ok;
         } finally {
           await agent.close().catch(() => {});
         }

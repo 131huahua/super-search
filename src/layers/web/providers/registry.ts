@@ -1,6 +1,6 @@
 import type { Config, ProviderConfig } from '../../../config/types.js';
 import type { LangScore } from '../../../core/lang.js';
-import type { Egress } from '../../../core/route.js';
+import type { Egress, ProviderQuota } from '../../../core/route.js';
 import type { Provider } from './types.js';
 import { exa } from './exa.js';
 import { tavily } from './tavily.js';
@@ -26,6 +26,8 @@ export interface ProviderRuntime {
   keys?: string[];
   /** keyed = 必须带 key；keyless = 走匿名档（不带 key）；缺省按 keyed 处理 */
   keyMode?: 'keyed' | 'keyless';
+  /** 适配器内置的官方额度（未被用户 limit 覆盖）；给面板区分「官方额度」与「自定义上限」 */
+  officialQuota?: ProviderQuota;
   config: Record<string, unknown>;
 }
 
@@ -230,6 +232,8 @@ export function buildProviders(cfg: Config): ProviderRuntime[] {
       keys,
       ...(keys[0] ? { key: keys[0] } : {}),
       keyMode,
+      // 保留适配器声明的原始官方额度：runtimeProvider.quota 已被用户 limit 覆盖
+      ...(provider.quota ? { officialQuota: { ...provider.quota } } : {}),
       config: adapterConfig(pc),
     };
   });

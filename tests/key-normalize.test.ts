@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeKeyPasted, normalizePastedKeys } from '../src/config/load.js';
+import { mergeConfig, normalizeKeyPasted, normalizePastedKeys } from '../src/config/load.js';
 
 describe('normalizeKeyPasted', () => {
   it('剥掉 .env 的 NAME= 外壳', () => {
@@ -57,5 +57,22 @@ describe('normalizePastedKeys', () => {
 
   it('没有 providers 时不炸', () => {
     expect(normalizePastedKeys({ policy: { mode: 'free-only' } })).toEqual([]);
+  });
+
+  it('显式 key:null 才是「清除密钥」：merge 后覆盖旧 key；空串仍是留空不改', () => {
+    const base = { providers: { jina: { key: 'old-key', enabled: true } } };
+    const clearPatch = { providers: { jina: { key: null } } };
+    expect(normalizePastedKeys(clearPatch)).toEqual([]);
+    const cleared = mergeConfig(structuredClone(base), clearPatch) as {
+      providers: { jina: { key: unknown } };
+    };
+    expect(cleared.providers.jina.key).toBeNull();
+
+    const blankPatch = { providers: { jina: { key: '  ' } } };
+    normalizePastedKeys(blankPatch);
+    const kept = mergeConfig(structuredClone(base), blankPatch) as {
+      providers: { jina: { key: string } };
+    };
+    expect(kept.providers.jina.key).toBe('old-key');
   });
 });

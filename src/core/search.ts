@@ -6,7 +6,10 @@ import { DiskCache } from './cache.js';
 import type { QuotaLedger } from './quota.js';
 import type { HealthRegistry } from './health.js';
 import type { ErrorKind } from './errors.js';
-import type { RingLog } from './logs.js';
+import { randomBytes } from 'node:crypto';
+import type { RingLog, CallLogSpan } from './logs.js';
+import type { StatsStore } from './stats.js';
+import { currentActorName } from './actor.js';
 import type { Metrics } from './metrics.js';
 import { type Freshness, type Provider, type ProviderCtx, type RawResult, type SearchQuery } from '../layers/web/providers/types.js';
 
@@ -64,6 +67,8 @@ export interface SearchResponse {
   degraded_reasons: string[];
   warnings: string[];
   cost_cny: number;
+  /** 缓存命中时省下的原始费用（人民币）；未命中/无缓存时缺省 */
+  saved_cny?: number;
   cached: boolean;
   need: SearchNeedInfo;
   results: MergedResult[];
@@ -102,6 +107,8 @@ export interface SearchEngineDeps {
   cache: DiskCache<SearchResponse>;
   metrics: Metrics;
   logs?: RingLog;
+  /** 持久化统计（30 天用量/热力图）；测试可不传 */
+  stats?: StatsStore;
 }
 
 function forcedVector(lang: 'zh' | 'en'): LangVector {
@@ -174,12 +181,36 @@ export class SearchEngine {
 
   private async searchUncached(req: SearchRequest): Promise<SearchResponse> {
     const startedAt = Date.now();
+    /** 请求链路各阶段耗时（给监控页瀑布图；start 相对请求开始毫秒） */
+    const spans: CallLogSpan[] = [];
+    /** 记录一个阶段耗时：输入 stage/label/阶段起点/状态；输出无。 */
+    const markSpan = (
+      stage: string,
+      label: string,
+      start: number,
+      status: CallLogSpan['status'] = 'ok',
+    ): void => {
+      const now = Date.now();
+      spans.push({
+        stage,
+        label,
+        start: Math.max(0, start - startedAt),
+        dur: Math.max(0, now - start),
+        status,
+      });
+    };
     // 别的进程（stdio 子进程）可能刚花过钱：路由判断之前先同步一次账本，
     // 否则总闸只看得见本进程的消耗，两个进程会各自放行最后一份额度
     this.deps.ledger.refresh();
     const cfg = this.deps.getConfig();
     const q = req.lang ? forcedVector(req.lang) : langVector(req.query);
+    const probeStart = Date.now();
     const net = await this.deps.network();
+    markSpan(
+      'probe',
+      `双路出口探测 (CN ${net.direct ? '✓' : '✗'} / PROXY ${net.proxy ? '✓' : '✗'})`,
+      probeStart,
+    );
 
     const runtime = this.deps.getProviders();
     const byId = new Map(runtime.map((r) => [r.provider.id, r]));
@@ -220,6 +251,7 @@ export class SearchEngine {
 
     // 带时间条件时让「能过滤」的引擎优先（只做同分加权，不删候选）
     const hasTime = Boolean(req.freshness || req.after || req.days);
+    const routeStart = Date.now();
     const route = routeProviders(
       enabled,
       q,
@@ -255,6 +287,11 @@ export class SearchEngine {
         },
         budgetExhausted: () => this.deps.ledger.budgetExhausted(),
       },
+    );
+    markSpan(
+      'route',
+      `路由筛选：选中 ${route.chosen.length} 个引擎${route.skipped.length ? `，跳过 ${route.skipped.length}` : ''}`,
+      routeStart,
     );
 
     const cacheKey = DiskCache.keyOf({
@@ -298,12 +335,35 @@ export class SearchEngine {
       enabled: enabled.map((p) => p.id).sort(),
     });
 
+    const cacheStart = Date.now();
     const cached = this.deps.cache.get(cacheKey);
     if (cached) {
+      markSpan('cache', `缓存查重 (ttl=${cfg.cache.ttlSec}s) HIT`, cacheStart, 'hit');
       this.deps.metrics.recordSearch({ cached: true, degraded: cached.degraded });
-      this.log(req, cached, startedAt, true);
-      return { ...cached, cached: true };
+      // 命中不再花上游的钱：cost_cny 归零，另给 saved_cny 记原本会花的钱。
+      // 否则响应/日志里的 cost 会和真实账本口径分叉，30 天成本与节省额都会重复计。
+      const saved = cached.cost_cny;
+      const hit: SearchResponse = {
+        ...cached,
+        cached: true,
+        cost_cny: 0,
+        ...(saved > 0 ? { saved_cny: saved } : {}),
+      };
+      this.log(req, hit, startedAt, true, spans);
+      this.deps.stats?.record({
+        at: Date.now(),
+        cacheHit: true,
+        savedCny: saved,
+        costCny: 0,
+        paid: false,
+        latencyMs: Date.now() - startedAt,
+        error: hit.degraded,
+        resultCount: hit.results.length,
+        degraded: hit.degraded,
+      });
+      return hit;
     }
+    markSpan('cache', `缓存查重 (ttl=${cfg.cache.ttlSec}s) MISS`, cacheStart, 'miss');
 
     const query: SearchQuery = {
       query: req.query,
@@ -376,12 +436,14 @@ export class SearchEngine {
         }
 
         const providerStart = Date.now();
+        const egressLabel = typeof p.egress === 'string' ? p.egress : 'proxy';
         const localWarnings: string[] = [];
         try {
           const outcome = await this.runProvider(rt, query, timeoutMs, cfg, localWarnings, {
             // 额度打满时不用再拿 key 去撞一次 402：直接进匿名档
             allowKeys: allowKeysById.get(p.id) ?? true,
           });
+          markSpan('upstream', `${p.id} (${egressLabel})`, providerStart);
           const results = outcome.results;
           this.deps.metrics.recordProvider(p.id, true, Date.now() - providerStart);
           this.deps.health.recordSuccess(p.id);
@@ -401,6 +463,7 @@ export class SearchEngine {
             results,
           };
         } catch (err) {
+          markSpan('upstream', `${p.id} (${egressLabel}) 失败`, providerStart, 'fail');
           const info = classify(err);
           this.deps.metrics.recordProvider(p.id, false, Date.now() - providerStart);
           this.deps.health.recordFailure(p.id, info.kind, info.message, info.retryAfterMs);
@@ -423,9 +486,12 @@ export class SearchEngine {
       if (item.status === 'fulfilled' && item.value) batches.push(item.value);
     }
 
+    const mergeStart = Date.now();
+    const rawCount = batches.reduce((n, b) => n + b.results.length, 0);
     const results = mergeResults(batches, effectiveWeights, req.maxResults, {
       keepAlternatives: need.keepAlternatives,
     });
+    markSpan('merge', `URL 归一化去重与融合 (${rawCount}→${results.length})`, mergeStart);
 
     const degradedReasons: string[] = [];
     if (chosen.length < 2) degradedReasons.push('candidate_pool_lt_2');
@@ -458,6 +524,18 @@ export class SearchEngine {
     ];
     // 跳过原因的分布是最能说明「为什么结果变少」的指标
     for (const s of skipped) this.deps.metrics.recordSkip(s.reason);
+    // 只把有信息量的跳过（冷却/额度/不通/预算/必须付费等）进瀑布；not_selected/disabled 是常态噪声
+    for (const s of skipped.filter(
+      (x) => x.reason !== 'not_selected' && x.reason !== 'disabled',
+    ).slice(0, 6)) {
+      spans.push({
+        stage: 'fail',
+        label: `${s.id} 跳过：${s.reason}`,
+        start: Math.max(0, Date.now() - startedAt),
+        dur: 0,
+        status: 'skip',
+      });
+    }
 
     const response: SearchResponse = {
       query: req.query,
@@ -482,27 +560,40 @@ export class SearchEngine {
       results,
     };
 
-    // 只有「暂时性」的降级才不进缓存。候选池只有一家、结果偏少这类是配置与内容本身的
-    // 常态，跟着一起排除的话，零 key 的默认部署永远命不中缓存，每次都要重打引擎
-    // 冷却和额度耗尽是随时会恢复的暂时状态：把它们导致的"引擎缺席"固化进缓存，
-    // 等于让 30 秒的冷却污染整个 ttlSec（默认 600 秒）
-    const shortLivedSkip = skipped.some(
-      (s) => s.reason === 'cooldown' || s.reason === 'quota_exhausted',
-    );
-    const transient =
-      shortLivedSkip ||
-      degradedReasons.some(
-        (r) =>
-          r.startsWith('provider_failed:') ||
-          r === 'paid_budget_exhausted',
-        // offshore_engines_unreachable 不再算瞬时：网络状态（直连/代理可达性）
-        // 已经在缓存键里，代理恢复后键就变了，不会把降级结果固化给对方
-        // route_fallback 不再算瞬时：它是「当前启用集合」的确定性结果，
-        // 而启用集合已经在缓存键里。算成瞬时会让单引擎部署永远命不中缓存
-      );
-    if (!transient) this.deps.cache.set(cacheKey, response);
+    // 缓存写入策略（按降级原因分档）：
+    // - 未选中引擎的 cooldown/quota_exhausted 跳过不阻断缓存（否则现网几乎每次都写不进去）；
+    // - 预算撞闸 paid_budget_exhausted 不写（钱的状态不由缓存决定，解除后要重新取数）；
+    // - 有选中引擎失败（provider_failed:*）但仍有结果：写短 TTL（60s），
+    //   既不让失败的引擎把缓存拖死，也不把缺一份来源的结果固化 10 分钟；
+    // - 所有选中引擎全军覆没（0 结果）不写。
+    const budgetBlocked = degradedReasons.includes('paid_budget_exhausted');
+    const partialFailure = degradedReasons.some((r) => r.startsWith('provider_failed:'));
+    let cacheTtlOverride: number | undefined;
+    let shouldCache = !budgetBlocked;
+    if (partialFailure) {
+      if (results.length === 0) shouldCache = false;
+      else cacheTtlOverride = 60;
+    }
+    const finishStart = Date.now();
+    if (shouldCache) this.deps.cache.set(cacheKey, response, cacheTtlOverride);
     this.deps.metrics.recordSearch({ degraded: response.degraded });
-    this.log(req, response, startedAt, false);
+    markSpan('billing', '记账并写入日志', finishStart);
+    this.log(req, response, startedAt, false, spans);
+    const paidUsed = [...used].some((id) => {
+      const rt = byId.get(id);
+      return rt ? this.quotaFor(rt)?.kind === 'paid' : false;
+    });
+    this.deps.stats?.record({
+      at: Date.now(),
+      cacheHit: false,
+      savedCny: 0,
+      costCny: response.cost_cny,
+      paid: paidUsed,
+      latencyMs: Date.now() - startedAt,
+      error: response.degraded,
+      resultCount: results.length,
+      degraded: response.degraded,
+    });
     return response;
   }
 
@@ -615,17 +706,31 @@ export class SearchEngine {
     }
   }
 
-  private log(req: SearchRequest, res: SearchResponse, startedAt: number, cached: boolean): void {
+  private log(
+    req: SearchRequest,
+    res: SearchResponse,
+    startedAt: number,
+    cached: boolean,
+    spans: CallLogSpan[] = [],
+  ): void {
+    const now = Date.now();
     this.deps.logs?.push({
-      at: Date.now(),
+      id: `tr_${randomBytes(3).toString('hex')}`,
+      tool: 'super_search',
+      at: now,
       query: req.query,
       lang: res.lang.primary,
       used: res.providers_used,
       skipped: res.providers_skipped,
       cost: res.cost_cny,
-      ms: Date.now() - startedAt,
+      ...(res.saved_cny ? { savedCost: res.saved_cny } : {}),
+      ms: now - startedAt,
       degraded: res.degraded_reasons,
       cached,
+      status: 200,
+      results: res.results.length,
+      ...(currentActorName() ? { keyName: currentActorName() } : {}),
+      spans: [...spans].sort((a, b) => a.start - b.start || a.dur - b.dur),
     });
   }
 

@@ -1,7 +1,10 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { App } from '../src/app.js';
 import { Metrics } from '../src/core/metrics.js';
+import { QuotaWatchStore } from '../src/core/quotaWatch.js';
 import {
   STATUS_OUTPUT,
   collectStatus,
@@ -69,8 +72,16 @@ describe('search_status 输出契约', () => {
       budget: { monthlyCny: 20, totalCny: 0, perSearchMaxProviders: 3, timeoutMs: 6000 },
     });
 
-    const payload = statusPayload(await collectStatus(app));
+    const status = await collectStatus(app);
+    // 带上真实的官方刷新条目（含 resetRule / reminder 嵌套）验证严格 outputSchema
+    const quotaWatch = new QuotaWatchStore(join(tmpdir(), `ws-qw-schema-${process.pid}.json`)).snapshot(
+      new Date('2026-12-27T10:00:00.000Z'),
+    );
+    const payload = statusPayload({ ...status, quotaWatch });
     expect(z.object(STATUS_OUTPUT).strict().safeParse(payload).success).toBe(true);
+    const qw = payload.quota_watch as { entries: unknown[]; reminders: unknown[] };
+    expect(qw.entries).toHaveLength(10);
+    expect(qw.reminders.length).toBeGreaterThan(0);
   });
 
   it('providers 非空时多余字段也不透传（旧 fixture 是空数组，测不到）', () => {
@@ -98,6 +109,8 @@ describe('search_status 输出契约', () => {
             limit: 2500,
             remaining: 2499,
             dayCalls: 1,
+            cycleCalls: 1,
+            cycleStartAt: '2026-12-01T00:00:00.000Z',
             daySpentCny: 0,
             monthSpentCny: 0,
             spentCny: 0,
@@ -129,6 +142,8 @@ describe('search_status 输出契约', () => {
         'spentCny',
         'totalCalls',
         'used',
+        'cycleCalls',
+        'cycleStartAt',
       ].sort(),
     );
     expect(Object.keys(row.health as Record<string, unknown>).sort()).toEqual(

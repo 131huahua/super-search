@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, dirname, isAbsolute, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream';
@@ -7,7 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { App } from '../app.js';
 import { createMcpServer } from './server.js';
 import { parseTimeRange } from '../core/timefilter.js';
-import { redactProxyUrl, redactedNetwork } from '../core/network.js';
+import { getProbeInfo, redactProxyUrl, redactedNetwork } from '../core/network.js';
 import { mergeConfig, normalizeKeyPasted, normalizePastedKeys } from '../config/load.js';
 import { saveRawConfig, readRawForWrite } from '../config/store.js';
 import { DEFAULT_CONFIG } from '../config/types.js';
@@ -38,8 +38,113 @@ import {
 } from '../layers/community/index.js';
 import { loadCommunityCatalog, loadCommunityPlatformIds } from '../layers/community/catalog.js';
 import { openLoginPage } from '../layers/browser/login.js';
+import { clearCommunitySession, probeCommunitySessions } from '../layers/browser/session.js';
+import { ACCESS_SCOPES, isAccessScope, parseScopes, type AccessKeyPublic, type AccessScope } from '../core/accessKeys.js';
+import { withActor } from '../core/actor.js';
+import { normalizeResetRule, type QuotaCheckPatch, type QuotaWatchSnapshot } from '../core/quotaWatch.js';
 
 const PANEL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'panel');
+
+/** 读取 package.json 版本号；读不到就回落 0.1.0（状态页只做展示，不该因版本文件缺失而失败）。 */
+const APP_VERSION = (() => {
+  try {
+    const raw = JSON.parse(
+      readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+    ) as { version?: unknown };
+    return typeof raw.version === 'string' && raw.version ? raw.version : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+})();
+
+/**
+ * FreeSearch 子引擎的免费官网地址（来源站）；非免费引擎用适配器的 signup（官方控制台/官网）。
+ * 面板引擎列表/详情里的「官网」就取这里，避免前端硬编码。
+ */
+/** 部分 free 类引擎的官方免费额度文案（后端只给 kind=free 表达不了具体数量）；中英双语由前端按界面语言取。 */
+const OFFICIAL_QUOTA_LABEL: Record<string, { zh: string; en: string }> = {
+  jina: { zh: '10M 词元', en: '10M tokens' },
+  exa: { zh: '$10 credits/月', en: '$10 credits/mo' },
+  tavily: { zh: '1,000 credits/月', en: '1,000 credits/mo' },
+  firecrawl: { zh: '1,000 credits/月', en: '1,000 credits/mo' },
+  brave: { zh: '$5/月（约 1,000 次）', en: '$5/mo (~1,000 calls)' },
+  qianfan: { zh: '50 次/日（每日赠送）', en: '50 calls/day (daily grant)' },
+};
+
+const FREE_WEBSITE: Record<string, string> = {
+  'freesearch-cn-bing': 'https://www.bing.com/',
+  'freesearch-cn-baidu': 'https://www.baidu.com/',
+  'freesearch-cn-sogou': 'https://www.sogou.com/',
+  'freesearch-cn-so360': 'https://www.so.com/',
+  'freesearch-cn-csdn': 'https://www.csdn.net/',
+  'freesearch-cn-juejin': 'https://juejin.cn/',
+  'freesearch-cn-toutiao': 'https://www.toutiao.com/',
+  'freesearch-cn-wechat': 'https://weixin.sogou.com/',
+  'freesearch-global-duckduckgo': 'https://duckduckgo.com/',
+  'freesearch-global-bing': 'https://www.bing.com/',
+  'freesearch-global-hackernews': 'https://news.ycombinator.com/',
+  'freesearch-global-startpage': 'https://www.startpage.com/',
+  'freesearch-global-anysearch': 'https://www.anysearch.com/',
+};
+
+/** 只返回密钥掩码（前 4 + **** + 后 4）；绝不把完整 key 放进状态响应。 */
+function maskKey(key: string | undefined): string | null {
+  if (!key) return null;
+  if (key.length <= 8) return '****';
+  return `${key.slice(0, 4)}****${key.slice(-4)}`;
+}
+
+/** 生活服务给控制台展示的静态元数据（鉴权环境变量名、参数签名、示例结果、衣食住行分类）。 */
+const LIFE_UI_META: Record<string, { auth: string; params: string; sample: string; domain: string }> = {
+  train: {
+    auth: 'none',
+    params: 'from, to, date?, limit?',
+    sample: 'G6207 广州南 08:15 → 深圳北 08:44 · 二等座 ¥74.5 有票',
+    domain: 'move',
+  },
+  train_transfers: {
+    auth: 'none',
+    params: 'from, to, date?, middle_station?, limit?',
+    sample: '广州南 → 长沙南 → 北京西 · 总耗时 10h05m · 换乘 45m',
+    domain: 'move',
+  },
+  train_sale_time: {
+    auth: 'none',
+    params: 'station',
+    sample: '广州南 · 起售时间 11:00（按车站与日期）',
+    domain: 'move',
+  },
+  train_decide: {
+    auth: 'none',
+    params: 'from, to, date?, prefer?, seat?, depart_after?, depart_before?, arrive_before?',
+    sample: '最快 G100 / 最省 G6207 / 最稳 G80 三档结论',
+    domain: 'move',
+  },
+  taxi: {
+    auth: 'DIDI_MCP_KEY',
+    params: 'from_lng, from_lat, to_lng, to_lat, city?, from_name?, to_name?',
+    sample: '约 12.4 km · 预计 28 分钟 · ¥46.5（只读估价）',
+    domain: 'move',
+  },
+  nearby: {
+    auth: 'AMAP_KEY',
+    params: 'lat?, lon?, radius?, category?, keyword?, limit?',
+    sample: '示例咖啡馆 · 餐饮 · 320m · 示例路 1 号',
+    domain: 'food',
+  },
+  location: {
+    auth: 'AMAP_KEY',
+    params: 'mode=current|geocode, address?, city?',
+    sample: '广州市 · 23.2587, 113.3176 · 城市级定位',
+    domain: 'move',
+  },
+  route: {
+    auth: 'AMAP_KEY',
+    params: 'from_lng/from_lat/to_lng/to_lat 或 from/to, mode?',
+    sample: '驾车 · 12.4 km · 28 分钟 · 经示例大道',
+    domain: 'move',
+  },
+};
 
 /** 把监听地址换成客户端能连的地址：0.0.0.0 → 127.0.0.1，:: → [::1] */
 function clientHost(host: string): string {
@@ -109,13 +214,132 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   }
 }
 
-function authorized(req: http.IncomingMessage, app: App): boolean {
+/** 调用方身份：open=无鉴权本机回环旧模式；master=server.authToken；key=长期 API key。 */
+type Caller = { kind: 'open' } | { kind: 'master' } | { kind: 'key'; key: AccessKeyPublic };
+
+type AuthOutcome =
+  | { ok: true; caller: Caller }
+  | { ok: false; status: 401 | 429; error: string; retryAfterSec?: number };
+
+/** 从 Authorization: Bearer 或 X-API-Key 取候选 token；没有返回 undefined。 */
+function presentedToken(req: http.IncomingMessage): string | undefined {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string') {
+    const m = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (m?.[1]) return m[1].trim();
+  }
+  const x = req.headers['x-api-key'];
+  if (typeof x === 'string' && x.trim()) return x.trim();
+  return undefined;
+}
+
+/** 工具名 → 需要的 API key 作用域（只有 tools/call 校验；initialize/list 只需 key 有效）。 */
+const MCP_TOOL_SCOPE: Record<string, AccessScope> = {
+  super_search: 'mcp:search',
+  super_fetch: 'mcp:fetch',
+  super_community_search: 'mcp:community',
+  super_community_trending: 'mcp:community',
+  super_life: 'mcp:life',
+  super_status: 'mcp:status',
+  super_sources: 'mcp:status',
+};
+
+/**
+ * 解析并校验本次请求的调用方。
+ * 规则：
+ * - 配置了 server.authToken（主令牌）：必须带 token；匹配主令牌=master，否则按 API key 校验；
+ * - 未配置主令牌：非回环绑定一律 401（与旧逻辑一致）；回环且不带 token=open（兼容旧面板）；
+ *   回环带了 token 但无效同样 401（不把错误凭证悄悄当匿名放行）。
+ * API key 每次请求校验状态 + RPM 限流 + 记录调用计数。
+ */
+function resolveCaller(req: http.IncomingMessage, app: App): AuthOutcome {
   const cfg = app.config();
-  const token = cfg.server.authToken;
-  // 第三道兜底：非回环绑定又没有 token 时一律拒绝。
-  // 启动守门挡首次加载，/api/config 的合并后校验挡运行期改动，这里再挡一次
-  if (!token) return isLoopbackHost(cfg.server.host);
-  return req.headers.authorization === `Bearer ${token}`;
+  const master = cfg.server.authToken;
+  const presented = presentedToken(req);
+  if (master) {
+    if (presented && presented === master) return { ok: true, caller: { kind: 'master' } };
+    if (!presented) return { ok: false, status: 401, error: 'unauthorized' };
+  } else {
+    if (!presented) {
+      return isLoopbackHost(cfg.server.host)
+        ? { ok: true, caller: { kind: 'open' } }
+        : { ok: false, status: 401, error: 'unauthorized' };
+    }
+  }
+  // 测试替身可能没有 accessKeys：按无有效密钥处理，不能把鉴权失败炸成 500
+  const store = app.accessKeys;
+  if (!store) return { ok: false, status: 401, error: 'unauthorized' };
+  const verified = store.verify(presented!);
+  if (!verified.ok) {
+    return {
+      ok: false,
+      status: 401,
+      error: verified.reason === 'revoked' ? 'API key revoked' : 'unauthorized',
+    };
+  }
+  // 限流与计数放到作用域检查通过之后（admitKey），403 的越权尝试不该消耗 key 的 RPM
+  return { ok: true, caller: { kind: 'key', key: verified.key } };
+}
+
+/**
+ * 已通过作用域检查的 API key 请求：扣减 RPM 窗口并记一次调用。
+ * 输入：响应对象、App、调用方；输出：是否放行（限流时已写 429 与 Retry-After）。
+ */
+function admitKey(res: http.ServerResponse, app: App, caller: Caller): boolean {
+  if (caller.kind !== 'key') return true;
+  const store = app.accessKeys;
+  if (!store) return true;
+  const rate = store.consumeRate(caller.key.id, caller.key.limitRpm);
+  if (!rate.ok) {
+    if (rate.retryAfterSec) res.setHeader('Retry-After', String(rate.retryAfterSec));
+    sendJson(res, 429, { error: 'rate limit exceeded' });
+    return false;
+  }
+  store.recordUse(caller.key.id);
+  return true;
+}
+
+/** API 路径 → 允许访问的 API key 作用域；返回空数组表示不走 key 作用域限制。 */
+function scopesForApi(pathname: string, method: string | undefined): AccessScope[] {
+  if (
+    pathname === '/api/config' ||
+    pathname === '/api/cache/clear' ||
+    pathname === '/api/keys' ||
+    pathname.startsWith('/api/keys/')
+  ) {
+    return ['config'];
+  }
+  if (
+    pathname === '/api/community/sessions' ||
+    pathname === '/api/community/login' ||
+    pathname === '/api/community/login/confirm' ||
+    pathname === '/api/community/logout'
+  ) {
+    return ['mcp:community', 'config'];
+  }
+  if (pathname.startsWith('/api/community')) return ['mcp:community', 'api:read'];
+  if (pathname === '/api/search') return ['mcp:search', 'api:read'];
+  if (pathname === '/api/life') return ['mcp:life', 'api:read'];
+  if (pathname === '/api/fetch') return ['mcp:fetch', 'api:read'];
+  if (pathname === '/api/provider/test' || pathname === '/api/provider/test-all') {
+    return ['config', 'mcp:status', 'api:read'];
+  }
+  if (method === 'GET' || method === 'HEAD') return ['api:read', 'mcp:status'];
+  return ['config'];
+}
+
+/** 检查调用方是否具备任一所需作用域；key 不满足则写 403 并返回 false。 */
+function requireScope(
+  res: http.ServerResponse,
+  caller: Caller,
+  scopes: readonly AccessScope[],
+): boolean {
+  if (caller.kind !== 'key') return true;
+  if (caller.key.scopes.some((s) => scopes.includes(s))) return true;
+  sendJson(res, 403, {
+    error: `forbidden: key "${caller.key.name}" lacks scope ${scopes.join(' or ')}`,
+  });
+  return false;
 }
 
 function servePanel(pathname: string, res: http.ServerResponse): void {
@@ -210,19 +434,30 @@ export function startHttpServer(app: App): Promise<http.Server> {
         return;
       }
 
-      if (pathname.startsWith('/api/') && !authorized(req, app)) {
-        sendJson(res, 401, { error: 'unauthorized' });
-        return;
+      // 鉴权：/api/* 与 /mcp 统一走 resolveCaller（主令牌 / API key / 本机回环开放模式）
+      let caller: Caller = { kind: 'open' };
+      if (pathname.startsWith('/api/') || pathname === '/mcp') {
+        const auth = resolveCaller(req, app);
+        if (!auth.ok) {
+          if (auth.retryAfterSec) res.setHeader('Retry-After', String(auth.retryAfterSec));
+          sendJson(res, auth.status, { error: auth.error });
+          return;
+        }
+        caller = auth.caller;
       }
+      // API key 作用域检查（主令牌 / 本机回环开放模式不受限），通过后再扣 RPM 与计数
+      if (caller.kind === 'key' && pathname.startsWith('/api/')) {
+        if (!requireScope(res, caller, scopesForApi(pathname, req.method))) return;
+        if (!admitKey(res, app, caller)) return;
+      }
+      /** 写入搜索日志 keyName 的调用方名称（匿名 open 模式为 undefined） */
+      const actorName =
+        caller.kind === 'key' ? caller.key.name : caller.kind === 'master' ? 'master' : undefined;
 
       if (pathname === '/mcp') {
         if (req.method !== 'POST') {
           res.writeHead(405, { allow: 'POST' });
           res.end();
-          return;
-        }
-        if (!authorized(req, app)) {
-          sendJson(res, 401, { error: 'unauthorized' });
           return;
         }
 
@@ -238,6 +473,42 @@ export function startHttpServer(app: App): Promise<http.Server> {
           return;
         }
 
+        // API key 的 MCP 工具作用域：只拦 tools/call；initialize/tools/list 只要求 key 有效。
+        // 必须 fail-closed：未在映射表里的工具名（新加工具忘了登记）或缺失名称一律拒绝，
+        // 不能 `if (needed && ...)` 放过未知工具；同时逐个检查 JSON-RPC 批量数组里的每条，
+        // 防止把无权限的 tools/call 塞进 batch 绕过单条检查。
+        if (caller.kind === 'key') {
+          const messages: unknown[] = Array.isArray(body) ? body : [body];
+          for (const raw of messages) {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+            const rpc = raw as { method?: unknown; params?: { name?: unknown }; id?: unknown };
+            if (rpc.method !== 'tools/call') continue;
+            const toolName = typeof rpc.params?.name === 'string' ? rpc.params.name.trim() : '';
+            const needed = toolName ? MCP_TOOL_SCOPE[toolName] : undefined;
+            if (!needed) {
+              sendJson(res, 403, {
+                jsonrpc: '2.0',
+                id: rpc.id ?? null,
+                error: {
+                  code: -32003,
+                  message: `forbidden: no scope mapping for tool ${toolName || '(missing)'}`,
+                },
+              });
+              return;
+            }
+            if (!caller.key.scopes.includes(needed)) {
+              sendJson(res, 403, {
+                jsonrpc: '2.0',
+                id: rpc.id ?? null,
+                error: { code: -32003, message: `forbidden: key lacks scope ${needed}` },
+              });
+              return;
+            }
+          }
+          // 作用域检查通过后才计 RPM/调用次数
+          if (!admitKey(res, app, caller)) return;
+        }
+
         const mcp = createMcpServer(app);
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
@@ -250,7 +521,8 @@ export function startHttpServer(app: App): Promise<http.Server> {
         });
 
         await mcp.connect(transport);
-        await transport.handleRequest(req, res, body);
+        // 把调用方名称带进 SearchEngine 的日志上下文（keyName）
+        await withActor(actorName, () => transport.handleRequest(req, res, body));
         return;
       }
 
@@ -294,6 +566,94 @@ export function startHttpServer(app: App): Promise<http.Server> {
           const message = err instanceof Error ? err.message : String(err);
           sendJson(res, 500, { error: `源目录读取失败：${message}` });
         }
+        return;
+      }
+
+      if (pathname === '/api/cache' && req.method === 'GET') {
+        const s = app.cache.stats();
+        const total = s.hits + s.misses;
+        sendJson(res, 200, {
+          ...s,
+          hitRate: total > 0 ? Math.round((s.hits / total) * 1000) / 10 : 0,
+        });
+        return;
+      }
+
+      if (pathname === '/api/cache/clear' && req.method === 'POST') {
+        const removed = app.cache.clear();
+        const s = app.cache.stats();
+        sendJson(res, 200, { ok: true, removed, cache: s });
+        return;
+      }
+
+      if (pathname === '/api/quota-watch' && req.method === 'GET') {
+        if (!app.quotaWatch) {
+          sendJson(res, 503, { error: '官方额度刷新记录不可用' });
+          return;
+        }
+        sendJson(res, 200, app.quotaWatch.snapshot());
+        return;
+      }
+
+      if (pathname === '/api/quota-watch/check' && req.method === 'POST') {
+        if (!app.quotaWatch) {
+          sendJson(res, 503, { error: '官方额度刷新记录不可用' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          throw new HttpError(400, '请求体必须是 JSON 对象');
+        }
+        const b = body as Record<string, unknown>;
+        const provider = typeof b.provider === 'string' ? b.provider.trim() : '';
+        if (!provider) throw new HttpError(400, 'provider 必须是非空字符串');
+        const patch: QuotaCheckPatch = { provider };
+        if (b.cycle !== undefined) patch.cycle = b.cycle as QuotaCheckPatch['cycle'];
+        if (b.accountScope !== undefined) patch.accountScope = b.accountScope as QuotaCheckPatch['accountScope'];
+        if (b.resetRule !== undefined) {
+          if (b.resetRule === null) patch.resetRule = null;
+          else {
+            try {
+              patch.resetRule = normalizeResetRule(b.resetRule);
+            } catch (err) {
+              throw new HttpError(400, err instanceof Error ? err.message : String(err));
+            }
+          }
+        } else if (b.resetDay !== undefined) {
+          // 便捷写法：只报「每月几号 + 可选时区/时刻」，由后端组成标准 resetRule
+          try {
+            patch.resetRule = normalizeResetRule({
+              type: 'monthly-day',
+              day: b.resetDay,
+              hour: b.resetHour ?? 0,
+              minute: b.resetMinute ?? 0,
+              timeZone: b.timeZone ?? 'UTC',
+            });
+          } catch (err) {
+            throw new HttpError(400, err instanceof Error ? err.message : String(err));
+          }
+        }
+        if (b.resetLabel !== undefined) patch.resetLabel = b.resetLabel as QuotaCheckPatch['resetLabel'];
+        if (b.note !== undefined) patch.note = b.note as QuotaCheckPatch['note'];
+        if (b.source !== undefined) patch.source = typeof b.source === 'string' ? b.source : String(b.source ?? '');
+        if (b.remaining !== undefined) patch.remaining = b.remaining as QuotaCheckPatch['remaining'];
+        if (b.lastKnownRemaining !== undefined && b.remaining === undefined) {
+          patch.remaining = b.lastKnownRemaining as QuotaCheckPatch['remaining'];
+        }
+        try {
+          const entry = app.quotaWatch.recordCheck(patch);
+          const quotaWatch: QuotaWatchSnapshot = app.quotaWatch.snapshot();
+          sendJson(res, 200, { ok: true, entry, quotaWatch });
+        } catch (err) {
+          throw new HttpError(400, err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
+
+      if (pathname === '/api/stats/usage' && req.method === 'GET') {
+        const rawDays = Number(url.searchParams.get('days') ?? 30);
+        const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(90, Math.trunc(rawDays))) : 30;
+        sendJson(res, 200, app.stats.usage(days));
         return;
       }
 
@@ -382,7 +742,8 @@ export function startHttpServer(app: App): Promise<http.Server> {
           });
           return;
         }
-        const result = await app.engine.search({
+        // 请求对象在闭包外组装：TS 对闭包内属性收窄会失效（providers/prefer 变回 {}）
+        const searchArgs = {
           query: body.query,
           maxResults,
           ...(body.lang ? { lang: body.lang } : {}),
@@ -394,7 +755,8 @@ export function startHttpServer(app: App): Promise<http.Server> {
             ? { weightPreset: body.weight_preset }
             : {}),
           ...(body.weights ? { weights: body.weights as never } : {}),
-        });
+        };
+        const result = await withActor(actorName, () => app.engine.search(searchArgs));
         sendJson(res, 200, result);
         return;
       }
@@ -560,6 +922,72 @@ export function startHttpServer(app: App): Promise<http.Server> {
         return;
       }
 
+      if (pathname === '/api/community/sessions' && req.method === 'GET') {
+        const catalog = loadCommunityCatalog();
+        const result = await probeCommunitySessions(
+          catalog.platforms.map((p) => ({ id: p.id, name: p.name, domains: p.domains })),
+        );
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/community/login/confirm' && req.method === 'POST') {
+        const body = (await readJsonBody(req)) as { platform?: unknown } | null;
+        const pid = typeof body?.platform === 'string' ? body.platform.trim() : '';
+        if (!pid) {
+          sendJson(res, 400, { error: 'platform 必须是非空字符串' });
+          return;
+        }
+        const platform = loadCommunityCatalog().platforms.find((p) => p.id === pid);
+        if (!platform) {
+          sendJson(res, 404, { error: `未知社区平台：${pid}` });
+          return;
+        }
+        const result = await probeCommunitySessions([
+          { id: platform.id, name: platform.name, domains: platform.domains },
+        ]);
+        const session = result.platforms[platform.id];
+        if (session?.logged_in === true) {
+          sendJson(res, 200, { ok: true, platform: pid, logged_in: true, session, checked_at: result.checked_at });
+        } else {
+          sendJson(res, 200, {
+            ok: false,
+            platform: pid,
+            logged_in: session?.logged_in ?? null,
+            session,
+            error: session?.note || '尚未检测到该平台登录态，请完成登录后再试',
+          });
+        }
+        return;
+      }
+
+      if (pathname === '/api/community/logout' && req.method === 'POST') {
+        const body = (await readJsonBody(req)) as { platform?: unknown } | null;
+        const pid = typeof body?.platform === 'string' ? body.platform.trim() : '';
+        if (!pid) {
+          sendJson(res, 400, { error: 'platform 必须是非空字符串' });
+          return;
+        }
+        const platform = loadCommunityCatalog().platforms.find((p) => p.id === pid);
+        if (!platform) {
+          sendJson(res, 404, { error: `未知社区平台：${pid}` });
+          return;
+        }
+        const domain = platform.domains[0];
+        if (!domain) {
+          sendJson(res, 400, { error: `平台 ${pid} 没有配置域名，无法退出会话` });
+          return;
+        }
+        const origin = `https://${domain}`;
+        const cleared = await clearCommunitySession(origin);
+        if (!cleared.ok) {
+          sendJson(res, 502, { error: cleared.error || '退出会话失败' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, platform: pid, origin });
+        return;
+      }
+
       if (pathname === '/api/community/login' && req.method === 'POST') {
         // 社区平台「去登录」：在 ego lite（优先）或系统浏览器弹出平台登录页，交给用户手动登录
         const body = (await readJsonBody(req)) as { platform?: unknown };
@@ -625,12 +1053,94 @@ export function startHttpServer(app: App): Promise<http.Server> {
       }
 
       if (pathname === '/api/metrics' && req.method === 'GET') {
-        sendJson(res, 200, app.metrics.snapshot());
+        // 保留原有进程内指标字段，同时附带 30 天持久化汇总（新控制台总览直接消费）
+        const snap = app.metrics.snapshot();
+        const usage = app.stats.usage(30);
+        sendJson(res, 200, {
+          ...snap,
+          requests30d: usage.summary.requests,
+          cacheHitRate: usage.summary.cacheHitRate,
+          avgLatencyMs: usage.summary.avgLatencyMs,
+          p95LatencyMs: usage.summary.p95LatencyMs,
+          errorRate: usage.summary.errorRate,
+          freeShare: usage.summary.freeShare,
+          savingsCny: usage.summary.savingsCny,
+          usage30d: usage.usage,
+          heatmap: usage.heatmap,
+        });
         return;
       }
 
       if (pathname === '/api/logs' && req.method === 'GET') {
-        sendJson(res, 200, { logs: app.logs.list() });
+        let list = app.logs.list();
+        const tool = (url.searchParams.get('tool') ?? '').trim();
+        const status = (url.searchParams.get('status') ?? '').trim();
+        const sinceRaw = Number(url.searchParams.get('since') ?? NaN);
+        const limitRaw = Number(url.searchParams.get('limit') ?? NaN);
+        if (tool && tool !== 'all') list = list.filter((l) => l.tool === tool);
+        if (status && status !== 'all') list = list.filter((l) => String(l.status) === status);
+        if (Number.isFinite(sinceRaw) && sinceRaw > 0) {
+          // 兼容毫秒时间戳与秒（前端大概率传毫秒；<1e12 视作秒）
+          const since = sinceRaw < 1e12 ? sinceRaw * 1000 : sinceRaw;
+          list = list.filter((l) => l.at >= since);
+        }
+        if (Number.isFinite(limitRaw) && limitRaw > 0) {
+          list = list.slice(0, Math.max(1, Math.min(500, Math.trunc(limitRaw))));
+        }
+        sendJson(res, 200, { logs: list });
+        return;
+      }
+
+      if (pathname === '/api/keys' && req.method === 'GET') {
+        sendJson(res, 200, { keys: app.accessKeys.list() });
+        return;
+      }
+
+      if (pathname === '/api/keys' && req.method === 'POST') {
+        const body = (await readJsonBody(req)) as {
+          name?: unknown;
+          scopes?: unknown;
+          limitRpm?: unknown;
+        } | null;
+        const scopes = parseScopes(body?.scopes);
+        if (!scopes) {
+          sendJson(res, 400, {
+            error: `scopes 必须是 ${ACCESS_SCOPES.join(' / ')} 的非空子集`,
+          });
+          return;
+        }
+        let limitRpm: number | null = null;
+        if (body?.limitRpm !== undefined && body.limitRpm !== null) {
+          const n = Number(body.limitRpm);
+          if (!Number.isInteger(n) || n < 1 || n > 100_000) {
+            sendJson(res, 400, { error: 'limitRpm 必须是 1–100000 的整数或 null' });
+            return;
+          }
+          limitRpm = n;
+        }
+        try {
+          const created = app.accessKeys.create({
+            ...(typeof body?.name === 'string' ? { name: body.name } : {}),
+            scopes,
+            limitRpm,
+          });
+          sendJson(res, 200, { ok: true, key: created.key, secret: created.secret });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
+
+      const keyAction = /^\/api\/keys\/([^/]+)\/(revoke|restore)$/.exec(pathname);
+      if (keyAction && req.method === 'POST') {
+        const id = decodeURIComponent(keyAction[1] ?? '');
+        const updated =
+          keyAction[2] === 'revoke' ? app.accessKeys.revoke(id) : app.accessKeys.restore(id);
+        if (!updated) {
+          sendJson(res, 404, { error: '没有这个密钥' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, key: updated });
         return;
       }
 
@@ -1000,25 +1510,58 @@ function buildLifeStatus(app: App) {
     const pc = cfg.providers?.[id];
     const info = lifeQuotaFor(service, pc);
     const desc = LIFE_SOURCE_DESCRIPTORS.find((d) => d.service === service);
+    const ui = LIFE_UI_META[service];
+    const override = (pc ?? {}) as Record<string, unknown>;
+    const keyProvider = LIFE_KEY_PROVIDER[service] ?? null;
+    // 与当前服务共用同一把 key 的其它服务 id（高德：周边/定位/路线）；自定义上限仍按服务各自独立
+    const sharedKeyWith = keyProvider
+      ? LIFE_SERVICES.filter((s) => s !== service && LIFE_KEY_PROVIDER[s] === keyProvider).map(
+          (s) => LIFE_SERVICE_ID[s],
+        )
+      : [];
     return {
       id,
       service,
       label: desc?.name ?? service,
       name: desc?.name ?? service,
       category: desc?.category ?? '',
+      /** 衣食住行分类（供新控制台分组：nearby=food，其余=move） */
+      domain: ui?.domain ?? 'move',
       enabled: pc?.enabled !== false,
       egress: 'cn',
       quota: app.ledger.snapshot(id, info.quota),
       quotaDef: info.quota,
+      /** 官方默认额度（未叠加用户上限覆盖；面板输入框占位/官方免费额展示用） */
+      officialQuota: { ...meta.baseQuota },
       health: app.health.snapshot(id),
       requiresKey: info.requiresKey,
-      key_provider: LIFE_KEY_PROVIDER[service] ?? null,
+      key_provider: keyProvider,
+      /** 共用同一把 key 的其它服务（仅共享密钥；用量账本/上限仍按服务 id 独立） */
+      sharedKeyWith,
+      /** 环境变量/密钥名（新控制台「鉴权依赖」显示：AMAP_KEY / DIDI_MCP_KEY / none） */
+      auth: info.requiresKey ? (ui?.auth ?? 'none') : 'none',
       hasKey: lifeKeyConfigured(service, cfg),
       config: {
         ...(pc?.enabled === false ? { enabled: false } : {}),
         ...(typeof pc?.limitDaily === 'number' ? { limitDaily: pc.limitDaily } : {}),
         ...(typeof pc?.limitMonthly === 'number' ? { limitMonthly: pc.limitMonthly } : {}),
       },
+      /** 用户自定义上限覆盖项（null/缺省=官方默认） */
+      quotaOverride: {
+        ...(typeof override.limit === 'number' ? { limit: override.limit } : {}),
+        ...(typeof override.limitDaily === 'number' ? { limitDaily: override.limitDaily } : {}),
+        ...(typeof override.limitMonthly === 'number' ? { limitMonthly: override.limitMonthly } : {}),
+      },
+      /** 月次数上限展示值：优先用户 limitMonthly/limit，其次官方 limitMonthly/freeDaily */
+      limitMonth:
+        typeof override.limitMonthly === 'number'
+          ? override.limitMonthly
+          : typeof override.limit === 'number'
+            ? override.limit
+            : (info.quota.limitMonthly ?? info.freeDaily ?? null),
+      params: ui?.params ?? '',
+      sample: ui?.sample ?? '',
+      latencyMs: 0,
       pricing: {
         ...(info.freeDaily !== undefined ? { freeDaily: info.freeDaily } : {}),
         ...(info.unitPriceCny !== undefined ? { unitPriceCny: info.unitPriceCny } : {}),
@@ -1030,11 +1573,39 @@ function buildLifeStatus(app: App) {
   });
 }
 
+/** 把额度计费类型映射成控制台显示用的计费档。 */
+function billingOf(quota: { kind?: string } | undefined): string {
+  const kind = quota?.kind;
+  return kind === 'monthly' || kind === 'one-time' || kind === 'paid' ? kind : 'free';
+}
+
 async function buildStatus(app: App): Promise<unknown> {
   const cfg = app.config();
   const net = await app.network(true);
+  // 测试替身可能没有 metrics/cache：状态接口仍要返回 200，缺的统计给零值
+  const metricsSnap = app.metrics?.snapshot?.() ?? {
+    since: new Date().toISOString(),
+    uptimeSec: 0,
+    searches: { total: 0, degraded: 0, cached: 0, coalesced: 0 },
+    skips: {},
+    providers: {},
+  };
+  const probeInfo = getProbeInfo();
   const providers = app.providers().map((rt) => {
     const p = rt.provider;
+    const health = app.health.snapshot(p.id);
+    const m = metricsSnap.providers[p.id];
+    const pc = (cfg.providers[p.id] ?? {}) as Record<string, unknown>;
+    const healthStatus = !rt.enabled
+      ? 'paused'
+      : health.coolForMs > 0
+        ? 'cooldown'
+        : health.lastError || health.failures > 0
+          ? 'degraded'
+          : 'healthy';
+    const successRate =
+      m && m.attempts > 0 ? Math.round((m.ok / m.attempts) * 1000) / 10 : null;
+    const subMatch = /^(freesearch-(?:cn|global))-/.exec(p.id);
     return {
       id: p.id,
       label: p.label,
@@ -1045,14 +1616,45 @@ async function buildStatus(app: App): Promise<unknown> {
         typeof p.egress === 'string' ? p.egress : { proxy: redactProxyUrl(p.egress.proxy) },
       quota: app.ledger.snapshot(p.id, p.quota),
       quotaDef: p.quota,
-      health: app.health.snapshot(p.id),
+      /** 适配器内置的官方免费/计费额度（未被用户 limit 覆盖） */
+      officialQuota: rt.officialQuota ?? p.quota ?? { kind: 'free' },
+      /** 官网：FreeSearch 子引擎用来源站，其它引擎用适配器的 signup 控制台地址 */
+      ...((FREE_WEBSITE[p.id] || p.signup) ? { website: FREE_WEBSITE[p.id] || p.signup } : {}),
+      /** 官方免费额度的具体文案（覆盖 free 类的通用「免费额度（官网）」） */
+      ...(OFFICIAL_QUOTA_LABEL[p.id] ? { officialQuotaLabel: OFFICIAL_QUOTA_LABEL[p.id] } : {}),
+      /** 用户自定义次数上限覆盖（来自配置 providers.<id>.limit*） */
+      quotaOverride: {
+        ...(typeof pc.limit === 'number' ? { limit: pc.limit } : {}),
+        ...(typeof pc.limitDaily === 'number' ? { limitDaily: pc.limitDaily } : {}),
+        ...(typeof pc.limitMonthly === 'number' ? { limitMonthly: pc.limitMonthly } : {}),
+      },
+      health,
+      healthStatus,
       requiresKey: p.requiresKey,
-      hasKey: Boolean(rt.key),
+      hasKey: Boolean(rt.key) || (rt.keys?.length ?? 0) > 0,
+      /** 只回掩码，绝不回完整 key；多 key 池显示首个并带数量 */
+      keyMasked: maskKey(rt.key ?? rt.keys?.[0]),
+      keysCount: rt.keys?.length ?? (rt.key ? 1 : 0),
       // 面板要据此决定「测一下」是否禁用：keyless 引擎没有 key 也能测
       keyless: p.keyless !== undefined,
+      keylessMode:
+        p.keyless === undefined
+          ? 'off'
+          : pc.keyless === 'off' || pc.keyless === 'only'
+            ? pc.keyless
+            : 'auto',
       keyMode: rt.keyMode,
+      priority: p.priority,
+      trust: p.trust,
+      billing: billingOf(p.quota),
+      latencyMs: m?.latency.avg ?? 0,
+      successRate,
+      attempts: m?.attempts ?? 0,
+      ok: m?.ok ?? 0,
+      failed: m?.failed ?? 0,
       signup: p.signup,
       details: p.details,
+      ...(subMatch?.[1] ? { parent: subMatch[1] } : {}),
       // 只回面板真正要用的字段。rt.config 是展开过 ${ENV} 的整份 provider 配置，
       // 里面带着明文 key——整份吐出去等于把 key 广播给任何能打到这个端口的东西
       config: {
@@ -1064,13 +1666,48 @@ async function buildStatus(app: App): Promise<unknown> {
   });
 
   const routingCfg = cfg.routing ?? DEFAULT_CONFIG.routing;
+  const cacheStats = app.cache?.stats
+    ? app.cache.stats()
+    : { ttlSec: 0, enabled: false, entries: 0, bytes: 0, hits: 0, misses: 0 };
+  const lookupTotal = cacheStats.hits + cacheStats.misses;
+  const cacheHitRate =
+    lookupTotal > 0 ? Math.round((cacheStats.hits / lookupTotal) * 1000) / 10 : 0;
   return {
-    network: redactedNetwork(net),
+    gateway: { online: true, version: APP_VERSION, uptimeSec: metricsSnap.uptimeSec },
+    network: {
+      ...redactedNetwork(net),
+      mode: cfg.network.mode,
+      proxyUrl: redactProxyUrl(cfg.network.proxyUrl).replace(/\/$/, ''),
+      probe: probeInfo
+        ? {
+            direct: {
+              url: redactProxyUrl(probeInfo.direct.url),
+              ok: probeInfo.direct.ok,
+              latencyMs: probeInfo.direct.latencyMs,
+            },
+            proxy: {
+              url: redactProxyUrl(probeInfo.proxy.url),
+              ok: probeInfo.proxy.ok,
+              latencyMs: probeInfo.proxy.latencyMs,
+            },
+          }
+        : {
+            direct: { url: redactProxyUrl(cfg.network.probe.direct), ok: net.direct, latencyMs: 0 },
+            proxy: { url: redactProxyUrl(cfg.network.probe.proxy), ok: net.proxy, latencyMs: 0 },
+          },
+    },
     policy: cfg.policy,
     networkMode: cfg.network.mode,
+    cache: { ...cacheStats, hitRate: cacheHitRate },
     // 面板「搜索偏好」区需要：社区意图/禁用平台开关
     community: cfg.community ?? DEFAULT_CONFIG.community,
     lifeConfig: cfg.life ?? DEFAULT_CONFIG.life,
+    // 官方额度刷新规则 / 下次刷新时间 / 待核对提醒（与本地账本的月窗口分开）
+    quotaWatch: app.quotaWatch?.snapshot() ?? {
+      generatedAt: new Date().toISOString(),
+      entries: [],
+      reminders: [],
+    },
     // 浏览器能力层与源层目录（面板概览/源目录分组使用）
     browser: detectBrowserCapabilities(),
     layers: listLayers(),
@@ -1081,6 +1718,7 @@ async function buildStatus(app: App): Promise<unknown> {
       effectiveWeights: effectiveRoutingWeights(routingCfg),
       prefer: routingCfg.prefer ?? [],
       weightPresets: presetList(),
+      secondaryPick: routingCfg.secondaryPick ?? DEFAULT_CONFIG.routing.secondaryPick,
     },
     spentToday: app.ledger.dailySpentCny(),
     spentMonth: app.ledger.monthSpentCny(),

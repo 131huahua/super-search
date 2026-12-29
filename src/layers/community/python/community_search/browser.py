@@ -269,10 +269,95 @@ def _js_literal(value: object) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
+# Cloudflare / Turnstile 等待脚本：注入到各 ego 脚本的 __WAIT_CHALLENGE__ 位置。
+# 普通页面保持原 settleMs 等待；验证页最多等 25 秒，期间尝试点 Turnstile 复选框或页面确认按钮。
+# 纯 ASCII（中文用 \u 转义）：避免 Windows Python/JS 传输编码问题。
+_WAIT_CHALLENGE_JS = r"""
+async function __waitChallenge(page, settleMs) {
+  const maxWaitMs = 25000;
+  const started = Date.now();
+  const detect = () => page.evaluate(() => {
+    const title = document.title || "";
+    const body = (document.body && document.body.innerText) || "";
+    const head = title + "\n" + body.slice(0, 2000);
+    const patterns = [
+      "Just a moment",
+      "Checking your browser",
+      "Verify you are human",
+      "Attention Required",
+      "Checking if the site connection is secure",
+      "\u8bf7\u5b8c\u6210\u5b89\u5168\u9a8c\u8bc1",
+      "\u8bf7\u5b8c\u6210\u4ee5\u4e0b\u64cd\u4f5c\uff0c\u9a8c\u8bc1\u60a8\u662f\u771f\u4eba",
+      "\u6b63\u5728\u9a8c\u8bc1",
+    ];
+    let patterned = false;
+    for (const p of patterns) {
+      if (head.includes(p)) { patterned = true; break; }
+    }
+    const selector = '#challenge-form, #challenge-running, #challenge-stage, #challenge-error-text, iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], .cf-turnstile';
+    const widget = !!document.querySelector(selector);
+    const main = !!document.querySelector('main, article, [role="main"], .cooked, td.t_f');
+    return patterned || (widget && !main && body.trim().length < 2000);
+  }).catch(() => false);
+  const clickTarget = () => page.evaluate(() => {
+    const frame = document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="turnstile"], iframe[title*="Cloudflare"], iframe[title*="challenge"]');
+    if (frame) {
+      const r = frame.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        const x = r.left + (r.width > 120 ? Math.min(32, r.width / 2) : r.width / 2);
+        return { x, y: r.top + r.height / 2, kind: "iframe" };
+      }
+    }
+    const wanted = ["verify you are human", "\u786e\u8ba4\u60a8\u662f\u4eba\u7c7b", "\u786e\u8ba4\u4f60\u662f\u4eba\u7c7b", "\u786e\u8ba4", "\u7ee7\u7eed", "verify", "confirm", "continue"];
+    const nodes = [...document.querySelectorAll('button, input[type="submit"], a, [role="button"]')];
+    for (const el of nodes) {
+      const t = ((el.innerText || el.value || el.getAttribute("aria-label") || "") + "").trim().toLowerCase();
+      if (!t || t.length > 40) continue;
+      if (!wanted.some((w) => t.includes(w))) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2, kind: "button" };
+    }
+    return null;
+  }).catch(() => null);
+  let challenge = await detect();
+  if (!challenge) {
+    if (settleMs > 0) await page.waitForTimeout(settleMs);
+    return { challenge: false, cleared: true, waitedMs: Date.now() - started, clicks: 0 };
+  }
+  let clicks = 0;
+  let lastClick = 0;
+  while (Date.now() - started < maxWaitMs) {
+    await page.waitForTimeout(800);
+    if (clicks < 5 && Date.now() - lastClick >= 1800) {
+      const target = await clickTarget();
+      if (target) {
+        try {
+          await page.mouse.click(target.x, target.y);
+          clicks += 1;
+          lastClick = Date.now();
+        } catch (e) {}
+      }
+    }
+    challenge = await detect();
+    if (!challenge) {
+      await page.waitForTimeout(1200);
+      return { challenge: true, cleared: true, waitedMs: Date.now() - started, clicks };
+    }
+  }
+  return { challenge: true, cleared: false, waitedMs: Date.now() - started, clicks };
+}
+"""
+
+
+def _inject_wait(script: str) -> str:
+    """把 Cloudflare 等待函数注入到 ego 脚本占位符处。输入 JS 模板；输出可执行脚本。"""
+    return script.replace("__WAIT_CHALLENGE__", _WAIT_CHALLENGE_JS)
+
 # 读取帖子正文的 JS：task 创建与 page 获取都放 try 内，finish 放在输出之后统一执行，
 # 任何一步抛异常都会打印 EGOJSON 并关闭自己创建的 space。
 # 注意 page.evaluate 只接受一个参数对象（实测传两个参数时第二个变成 undefined）。
 _READ_JS = r"""
+__WAIT_CHALLENGE__
 let task = null;
 let out = { ok: false, error: null, title: "", url: "", text: "", blocked: null };
 try {
@@ -283,7 +368,7 @@ try {
   const hardPatterns = __HARD_PATTERNS__;
   const loginPatterns = __LOGIN_PATTERNS__;
   await page.goto(url, { timeout: 35000 });
-  await page.waitForTimeout(3500);
+  await __waitChallenge(page, 3500);
   const r = await page.evaluate((params) => {
     const selectors = params.selectors || [];
     const hardPatterns = params.hardPatterns || [];
@@ -368,6 +453,7 @@ def browser_read(platform: dict, url: str, timeout_s: int = 90) -> dict:
         .replace("__LOGIN_PATTERNS__", _js_literal(list(LOGIN_WALL_PATTERNS)))
         .replace("__MIN_CHARS__", str(MIN_BROWSER_CHARS))
     )
+    script = _inject_wait(script)
     via = "browser:ego"
     if _ego_available():
         payload = parse_ego_json(run_ego_script(script, timeout_s=timeout_s))
@@ -403,6 +489,7 @@ def browser_read(platform: dict, url: str, timeout_s: int = 90) -> dict:
 
 # 小红书站内搜索：复用 xhs_ego.py 的卡片选择器，关键词走数据通道。
 _XHS_SEARCH_JS = r"""
+__WAIT_CHALLENGE__
 let task = null;
 let out = { loginWall: false, rows: [], error: null };
 try {
@@ -411,7 +498,7 @@ try {
   const keyword = __KEYWORD__;
   const url = "https://www.xiaohongshu.com/search_result?keyword=" + encodeURIComponent(keyword) + "&source=web_search_result_notes";
   await page.goto(url, { timeout: 40000 });
-  await page.waitForTimeout(3500);
+  await __waitChallenge(page, 3500);
   const r = await page.evaluate(() => {
     const cards = [...document.querySelectorAll("section.note-item")];
     const loginWall = !!document.querySelector(".login-container, .login-modal");
@@ -440,6 +527,7 @@ if (task) {
 
 # Reddit 网页搜索：取所有指向 /comments/ 的链接并按 href 去重。
 _REDDIT_SEARCH_JS = r"""
+__WAIT_CHALLENGE__
 let task = null;
 let out = { rows: [], error: null };
 try {
@@ -448,7 +536,7 @@ try {
   const keyword = __KEYWORD__;
   const url = "https://www.reddit.com/search/?q=" + encodeURIComponent(keyword);
   await page.goto(url, { timeout: 40000 });
-  await page.waitForTimeout(3500);
+  await __waitChallenge(page, 3500);
   const rows = await page.evaluate(() => {
     const links = [...document.querySelectorAll("a[href*='/comments/']")];
     const seen = new Set();
@@ -476,6 +564,7 @@ if (task) {
 # ScriptCat 搜索页：结果卡片是 /zh-CN/script-show-page/<id> 链接。
 # 实测无关关键词会退回热门脚本列表，所以要按关键词过滤。
 _SCRIPTCAT_SEARCH_JS = r"""
+__WAIT_CHALLENGE__
 let task = null;
 let out = { rows: [], error: null };
 try {
@@ -484,7 +573,7 @@ try {
   const keyword = __KEYWORD__;
   const url = "https://scriptcat.org/zh-CN/search?q=" + encodeURIComponent(keyword);
   await page.goto(url, { timeout: 40000 });
-  await page.waitForTimeout(4500);
+  await __waitChallenge(page, 4500);
   const rows = await page.evaluate(() => {
     const links = [...document.querySelectorAll("a[href*='/script-show-page/']")];
     const seen = new Set();
@@ -568,8 +657,10 @@ def _search_xiaohongshu(platform: dict, query: str, limit: int) -> list[dict]:
     """
     if _ego_available():
         space = unique_space("xhs")
-        script = _XHS_SEARCH_JS.replace("__SPACE__", _js_literal(space)).replace(
-            "__KEYWORD__", _js_literal(query)
+        script = _inject_wait(
+            _XHS_SEARCH_JS.replace("__SPACE__", _js_literal(space)).replace(
+                "__KEYWORD__", _js_literal(query)
+            )
         )
         payload = parse_ego_json(run_ego_script(script, timeout_s=90))
     else:
@@ -611,8 +702,10 @@ def _search_reddit(platform: dict, query: str, limit: int) -> list[dict]:
     """
     if _ego_available():
         space = unique_space("reddit")
-        script = _REDDIT_SEARCH_JS.replace("__SPACE__", _js_literal(space)).replace(
-            "__KEYWORD__", _js_literal(query)
+        script = _inject_wait(
+            _REDDIT_SEARCH_JS.replace("__SPACE__", _js_literal(space)).replace(
+                "__KEYWORD__", _js_literal(query)
+            )
         )
         payload = parse_ego_json(run_ego_script(script, timeout_s=90))
     else:
@@ -644,8 +737,10 @@ def _search_scriptcat(platform: dict, query: str, limit: int) -> list[dict]:
     """
     if _ego_available():
         space = unique_space("scriptcat")
-        script = _SCRIPTCAT_SEARCH_JS.replace("__SPACE__", _js_literal(space)).replace(
-            "__KEYWORD__", _js_literal(query)
+        script = _inject_wait(
+            _SCRIPTCAT_SEARCH_JS.replace("__SPACE__", _js_literal(space)).replace(
+                "__KEYWORD__", _js_literal(query)
+            )
         )
         payload = parse_ego_json(run_ego_script(script, timeout_s=90))
     else:

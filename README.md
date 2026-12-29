@@ -14,6 +14,9 @@ query
   └─ execute → failover → URL-normalized dedupe → consensus ranking (optional citation check)
 ```
 
+
+> Panel: `/` serves `panel/index.html` (single-file A console wired to live `/api/*`, 7 views: Overview / Engines / Settings / Community / Life / Sources / Ops); the old panel files are kept in `panel-legacy/` only for rollback.
+
 ## Quick start
 
 ```bash
@@ -150,6 +153,14 @@ Below the matrix is an **Access** block with three copy-ready snippets: the `cla
 ## Metrics
 
 `GET /api/metrics` returns a process-local snapshot: per-engine `attempts` / `ok` / `failed`, latency percentiles (`p50` / `p90` / `p99` / `max` / `avg` over the last 200 samples per engine), the skip-reason distribution, and search counts (`total` / `degraded` / `cached` / `coalesced`). `super_status` carries the same object plus a one-line summary in its text block.
+
+`/api/metrics` also includes a persistent 30-day rollup (`requests30d` / `cacheHitRate` / `avgLatencyMs` / `p95LatencyMs` / `errorRate` / `freeShare` / `savingsCny` / `usage30d` / `heatmap`); raw data comes from `GET /api/stats/usage?days=30` (`~/.websearch/stats/events-YYYY-MM-DD.jsonl`, 35-day retention).
+
+**Cache and access keys**: `GET /api/cache` returns `{ttlSec, enabled, entries, bytes, hits, misses, hitRate}`, `POST /api/cache/clear` clears it. Default TTL 600s; partial provider failure with results caches for a 60s short TTL; budget exhaustion, zero results and hard failures are not cached; cache hits report `cost_cny=0` plus `saved_cny`. `GET/POST /api/keys` and `POST /api/keys/:id/revoke|restore` manage long-lived keys (only sha256 + prefix stored; secret returned once as `ss_live_…`; scopes `mcp:search/fetch/community/life/status`, `api:read`, `config`; `limitRpm` returns 429 + `Retry-After`). `/api/status` only returns `providers.*.keyMasked`; clear one engine key with `providers.<id>.key: null`; custom count limits use `providers.<id>.limit/limitDaily/limitMonthly`.
+
+**Community sessions**: `GET /api/community/sessions` inspects the ego profile cookies by platform rule and returns `{logged_in: true|false|null, method}` for all 55 platforms (null when no rule); after the user signs in, `POST /api/community/login/confirm {platform}` verifies it; `POST /api/community/logout {platform}` clears only that platform origin's cookies/localStorage.
+
+**Trace logs**: `GET /api/logs?limit=&tool=&status=&since=` returns the latest 200 entries; `CallLog` includes `id/tool/status/results/cache/savedCost/keyName/spans[]` (guardrails/cache/probe/route/upstream/fail/fallback/merge/billing timings).
 
 Metrics live in memory and reset on restart — this is a single-machine service, not an exporter. No Prometheus dependency is pulled in.
 

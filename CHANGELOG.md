@@ -5,6 +5,72 @@
 
 ## [Unreleased]
 
+### Changed（2026-12-29 Cloudflare 验证等待与点击确认）
+
+- `src/layers/community/python/community_search/browser.py`：4 个 ego 浏览器脚本（read/小红书/Reddit/ScriptCat）注入 `__waitChallenge`，把固定 3.5s/4.5s 等待改为「普通页照旧等待；Cloudflare/Turnstile 页最多轮询 25s、尝试点击 Turnstile 复选框或 确认/继续 按钮、验证消失后等 1.2s 再抽正文」；超时仍被拦则保持 blocked。`adapters.py` 拦截文案补 `Verify you are human` / `Checking your browser` / `Attention Required`。
+- `src/layers/browser/login.ts`：`openInEgo` 在 `goto` 后先 `waitLoginChallenge(page, 25000)` 再 handOff（同样等待+尝试点击）；脚本超时预算 20s→75s。
+- 修复 TS 模板中 `
+` 未转义导致生成登录脚本语法错误（`node --check` 捕获，改为 `"\n"`）。
+- 验证：Node 43 文件 459 项、Python 107 项通过；build 通过；8787 重启 pid 56884；ego 对合成挑战页点击路径 3.0s、自动清除路径 4.5s 均成功读取正文。
+
+### Added（2026-12-27 生活服务自定义上限与共用密钥）
+
+- 面板生活服务每行新增「配置上限」按钮，详情抽屉新增日上限/月上限表单：写入 `providers.<life-service-id>.limitDaily/limitMonthly`，留空清除、0 停用、非法报错；列表/抽屉显示今日已用、本月已用、自定义上限与官方免费日额，进度条按「自定义日上限 → 自定义月上限 → 官方免费日额」取值（修正原来本月已用对官方日额的口径）。
+- 核对共用关系：高德三项（周边/定位/路线）共用 `AMAP_KEY`（`providers.life-amap.key`），保存密钥三项同步；但各自独立账本/上限（周边官方 100 次/日、定位与路线 5000 次/日）；滴滴独立 `DIDI_MCP_KEY`；12306 四项免密钥。抽屉对共用 key 服务显示共用说明并注明上限/用量互不影响。
+- `/api/status.life[]` 增加 `officialQuota` 与 `sharedKeyWith` 元数据；测试补充 http-console 与 panel 静态断言，全量 **43 文件 459 项通过**，build 通过，8787 重启 pid 40880；浏览器端到端设置/清除 route 日 123/月 456 实测通过并清理测试配置残留。
+
+### Changed（2026-12-27 社区登录要求对外两档命名）
+
+- 对外定义统一为「不强制登录（细分 免登录 / 登录更佳）」与「必须登录」两档；底层 `login_mode: none|optional|required` 三态及搜索/路由行为保持不变。
+- `src/layers/catalog.ts` 的 `SOURCE_DESCRIPTOR` 新增 `login_requirement: 'optional'|'required'`（`loginRequirementOf`），`/api/sources` 与 MCP `super_sources` 同步返回（54 optional / 1 required）；`formatSources`、Node `formatCommunity/Preview`、Python `search.py` 文案同步。
+- 面板：社区筛选改为「全部登录要求 / 不强制登录 / 必须登录」；表格把「登录要求」与「登录态（已登录/未登录/未检测）」拆成两列，登录态对所有平台显示真实检测结果；抽屉同步两档文案与独立登录态；`lvReasonLogin` 改为「必须登录」。
+- 验证：43 文件 458 项 Node 测试通过，build 通过，8787 重启 pid 82624；接口 54 optional / 1 required，浏览器实测恩山/GitHub/Linux.do 行与抽屉展示。
+
+### Changed（2026-12-27 社区登录态「未检测」补齐）
+
+- `src/layers/browser/session.ts`：`CookieRule` 增加 `cookies?/suffixes?` 与 `domainMatches`（子域单向匹配）；补齐 14 个 optional 平台（Discuz `*_auth` 后缀：恩山/吾爱破解/PCBeta/卡饭/HostLoc/Chiphell/看雪/Tampermonkey；XDA `xf_user`；微博 `SUB`；雪球 `xq_a_token`；牛客 `t`；先知 `login_aliyunid_pk` 等；快手 `passToken`/`webday7_st`；TikTok `sessionid`）及 GitHub/YouTube/NodeSeek/什么值得买/微信公众号/豆瓣/掘金/CSDN/博客园/开源中国/头条/V2EX/HN/StackOverflow/Level1Techs/LowEndTalk/ServeTheHome 等规则。
+- 无专属规则且平台域下没有任何有效 Cookie → `logged_in:false`（`method:'ego_cookie_absent'`，不再显示「未检测」）；有 Cookie 但无规则仍返回 null 不猜。面板已检测未登录显示「未登录」。
+- 验证：`tests/community-session.test.ts` 扩到 7 项；全量 **43 文件 458 项通过**，build 通过，8787 重启 pid 16700；`/api/community/sessions` 55 平台 null 0（ego_cookie 40 + ego_cookie_absent 15），面板 55 行无「未检测」，恩山行显示 Signed out/未登录。
+
+### Changed（2026-12-27 本地账本周期对齐官方刷新）
+
+- 新增 `QuotaWatchStore.resetRuleFor` 并通过 `src/app.ts` 注入 `QuotaLedger.cycleResolver`；`QuotaLedger` 增加 `cycleKey/cycleCalls`，按各引擎官方规则（UTC 月、账号续期日、北京时间日）滚零，额外预算/月统计仍按自然月、`limitMonthly` 仍为自然月安全上限。
+- `used/remaining/canCall/reserve` 对配置了官方规则的引擎改用 `cycleCalls`；`snapshot` 新增可选 `cycleCalls/cycleStartAt`，`/api/status` 与 MCP `super_status` 同步（输出 schema 已加可选字段）；旧账本对自然月 1 日/按天规则沿用当前月/日计数，自定义续期日（Firecrawl 27 日）从 0 起算。
+- 面板引擎列表有官方周期时显示「本周期已用」、抽屉显示本机计数周期起点与已用；官方额度文案更新（Exa `$10 credits/月`、Tavily/Firecrawl `1,000 credits/月`、Brave `$5/月`、千帆 `50 次/日（每日赠送）`）。
+- 测试新增 quota 周期 4 项、resetRuleFor 1 项、server schema cycle 字段与 panel 契约；全量 **43 文件 454 项通过**，build 通过，8787 重启 pid 39996；线上实测 exa/firecrawl/qianfan 周期字段与面板行/Drawer 展示。
+
+### Added（2026-12-27 官方额度刷新时间与核对提醒）
+
+- 核实各引擎官方额度刷新口径：Exa/Tavily/Brave 所有账号统一按自然月（每月 1 日）；Firecrawl 按账号续期日（本账号控制台显示 1 月 27 日）；千帆每月 1,500 次按天发放（约 50 次/天）；Serper（6 个月有效）、DeepSeek、Jina、博查（试用 1,000 次/3 个月）、智谱不自动按月刷新。详细依据见 `docs/agent/2026-12-27-官方额度刷新时间与提醒.md` / 总库同步副本。
+- 新增 `src/core/quotaWatch.ts`：内置 10 个引擎官方刷新规则与账号范围，支持 UTC / Asia/Shanghai 的每月某日、每日、固定时间计算；状态分到期未核对/即将刷新（≤7 天）/待登录核对/已核对/不自动刷新；核对记录持久化到 `~/.websearch/quota-watch.json`（写回时服务端写 `checkedAt`，不信任客户端回填历史时间）。
+- 接口：`GET /api/quota-watch`、`POST /api/quota-watch/check`（`provider` + `remaining`，可选 `resetDay/resetRule/resetLabel/note/cycle/accountScope/source`）；`/api/status.quotaWatch` 返回完整条目与提醒。
+- MCP `super_status`：文本增加官方额度刷新提醒（逐条消息 + 全部引擎规则 + 核对写回提示）；结构化输出增加严格 schema 的 `quota_watch`。
+- 面板 `panel/index.html`：总览 KPI 下新增「官方额度刷新提醒」卡（待处理队列 + 10 条规则速查 + 重新读取 + 点击打开引擎详情）；引擎列表配额列补官方刷新/官方核对（并标明「本机已用」），抽屉新增官方刷新详情块（规则、下次刷新、账号范围、上次核对余额、说明、来源）。
+- 四个未登录引擎（Exa、博查、智谱、千帆）的官方登录页已在 ego lite「官方搜索控制台登录」task space 打开并 handOff 给用户。
+- 2026-12-27 晚登录后补核并写回：Exa 剩余 $15.67（Free tier $10/月，官方每月 1 日重置）；千帆控制台工具配额百度搜索 50/50 次每日赠送（智能搜索生成 100/100 次每日赠送）；博查余额 ¥0.00、资源包 0（1,000 次免费试用包未领）；智谱财务余额 ¥9.09（现金）、可用资源包 0（新用户 100 次搜索包 2026-10-28 过期），无按月刷新。四个原未登录账号全部核对完成，提醒只剩 exa/tavily/brave/qianfan soon。
+- 测试新增 `tests/quota-watch.test.ts`（6 项），扩展 `tests/http-console.test.ts` 与 `tests/server.test.ts`；全量 **43 文件 448 项通过**，typecheck/build 通过，8787 重启（pid 82692）后实测接口、MCP 与面板交互。
+
+### Changed（2026-12-27 面板替换为 A 版并接真实接口）
+
+- `panel/index.html` 替换为优化版 A 界面（单文件 230KB，保留全部样式/中英切换/明暗主题/7 视图），旧面板（`index.html/app.js/i18n.js/style.css`）备份到 `panel-legacy/` 不再对外提供。
+- 移除内联 mock 数据与示例标记：启动时并行拉 `/api/status`、`/api/metrics`、`/api/sources`、`/api/logs`、`/api/keys`，映射到界面数据模型；失败显示空骨架 + toast；支持 `server.authToken` 401 时输入 TOKEN。
+- 全部操作改真实接口：引擎启停/单点探测/全部重测（HTTP `/api/config`、`/api/provider/test`）、引擎密钥保存与 `key:null` 清除、批量 `.env` 导入、引擎自定义次数上限（`limit/limitDaily/limitMonthly` 可编辑）、设置页保存（`/api/config`，host/port 只读提示重启，重置改为重新读取）、生活服务密钥保存/清除（`life-amap`/`life-taxi`）、社区登录态（`/api/community/sessions` 真实 Cookie 检测，去登录打开 ego 浏览器 + 确认同步 + 仅清该站退出）、API 密钥管理（新建弹窗可选作用域/RPM，创建后一次显示完整 key；撤销/恢复接真实接口）。
+- 社区页按需求只保留 55 平台注册表与登录态（去掉搜索演示与热榜两个页签）；监控页实时事件流改为每 5 秒轮询 `/api/logs`，去掉「模拟一条」；瀑布图用真实 spans 并把无法统计的「词元」改为结果条数；操作日志轮询不打断正在输入的筛选框。
+- 引擎列表按反馈再调整（2026-12-27）：解散 FreeSearch 聚合父项，13 个免费子引擎与 10 个付费引擎平铺为 23 行；排序为所有免费置顶（中文免费 → 英文免费）→ 已启用其它 → 已停用其它。行内/详情「子通道」改为「官网」链接（免费子引擎指向 Bing/百度/搜狗/360/CSDN/掘金/头条/微信搜索/DDG/HN/Startpage/AnySearch 官网，其它引擎用 signup 官方控制台）；后端 `/api/status.providers` 新增 `officialQuota`（适配器内置官方额度，不被用户 limit 覆盖）与 `website`；行与详情展示「已用 N · 官方 2500 次/月 / 免费不限 / 按量付费」并单列自定义上限；生活服务表格/抽屉补「已用 N 次」文案。
+- 测试 `tests/panel.test.ts` 改为新面板契约测试（单文件无外链、无 mock、接口接线、无演示页签/模拟按钮、七视图骨架）；全量 Node **42 文件 441 项通过**，typecheck/build 通过；8787 重启（pid 38508）后用 ego 浏览器实测七视图、中英/明暗切换、引擎启停/探测、设置保存、源/生活/社区抽屉、日志/瀑布/实时流、API key 新建/撤销/恢复全部通过（测试 key/缓存/统计已清理）。
+
+### Added（2026-12-27 后端接口补齐：缓存修复/统计/访问密钥/社区会话/状态扩展）
+
+- **缓存修复**：去掉「任意 skipped 引擎 cooldown/quota 都判 transient」的规则（现网每次都有冷却/额度跳过，导致缓存从未写入）；改为预算撞闸不写、选中引擎部分失败但有结果写 60s 短 TTL（`DiskCache` 支持条目级 `expiresAt`）、0 结果不写。命中响应 `cost_cny=0` 并新增 `saved_cny`（原费用），日志记 `savedCost`。`DiskCache` 新增 `stats()`（有效 entries/bytes/hits/misses，2s 节流）与 `clear()`。
+- **缓存接口**：`GET /api/cache`、`POST /api/cache/clear`；`/api/status` 新增 `cache{ttlSec,enabled,entries,bytes,hits,misses,hitRate}`。
+- **状态/元数据**：`/api/status` 新增 `gateway{online,version,uptimeSec}`、`network{mode,proxyUrl,probe{direct/proxy: url,ok,latencyMs}}`、`routing.secondaryPick`；providers 补 `priority/trust/billing/keyMasked/keysCount/keylessMode/healthStatus/latencyMs/successRate/attempts/ok/failed/parent/quotaOverride`（掩码由服务端生成，绝不回明文 key）；life 补 `domain/auth/params/sample/limitMonth/quotaOverride/latencyMs`；`/api/sources` 社区平台补 `search_method/read_method/measured/browser_fallback/browser_read`。
+- **自定义限额/清密钥**：`providers.<id>.limit/limitDaily/limitMonthly` 在状态可读（quotaOverride）且可写（既有接口）；清除引擎密钥使用 `providers.<id>.key: null`（空串仍保留旧「留空不改」语义）。
+- **持久化统计**：新增 `src/core/stats.ts`（`~/.websearch/stats/events-YYYY-MM-DD.jsonl`，保留 35 天）；`GET /api/stats/usage?days=30` 返回逐日 usage、7×16 热力图、summary（requests/avgLatencyMs/p95LatencyMs/errorRate/freeShare/cacheHitRate/savingsCny）；`/api/metrics` 增量附带 `requests30d/cacheHitRate/avgLatencyMs/p95LatencyMs/errorRate/freeShare/savingsCny/usage30d/heatmap`（保留旧字段）。
+- **日志与链路**：`CallLog` 增 `id/tool/status/results/cache/savedCost/keyName/spans[]`；SearchEngine 记录 probe/route/cache/upstream/fail/merge/billing 阶段耗时；ring 容量 50→200；`GET /api/logs?limit=&tool=&status=&since=`；`src/core/actor.ts` AsyncLocalStorage 把调用方名称写入 `keyName`。
+- **访问密钥管理**：新增 `src/core/accessKeys.ts`（`~/.websearch/keys.json` 只存 sha256+前缀；创建一次性返回 `ss_live_…`；近 24h 小时桶计数；RPM 滑窗限流）；`GET/POST /api/keys`、`POST /api/keys/:id/revoke|restore`；鉴权兼容 `server.authToken` 与 API key（Bearer / X-API-Key）；作用域 `mcp:search/fetch/community/life/status`、`api:read`、`config`（/mcp 工具按作用域拦、/api/* 按路径拦、403 不扣 RPM）；超限 429 + Retry-After；未配置主令牌时保留本机回环开放模式。安全复核修复：MCP 工具作用域改 fail-closed（未知/缺失工具名一律 403，JSON-RPC 批量数组逐条校验防止夹带越权调用），补 `http-console` 回归用例。
+- **社区真实会话**：新增 `src/layers/browser/session.ts`（ego CDP `Network.getAllCookies` 按平台 Cookie 规则判登录态，未覆盖平台返回 null；`Storage.clearDataForOrigin` 仅清该 origin，绝不清整个 profile）；`GET /api/community/sessions`、`POST /api/community/login/confirm`、`POST /api/community/logout`。
+- 测试新增 `tests/cache-search.test.ts`、`stats.test.ts`、`access-keys.test.ts`、`community-session.test.ts`、`http-console.test.ts` 并扩充 cache/key-normalize；Node **42 文件 459 项全过**，typecheck/build 通过；8787 重启后实测缓存写入/命中（首次 0.0054，第二次 cached=true cost=0 saved=0.0054）、/api/cache/clear、/api/community/sessions（55 平台，linuxdo/xiaohongshu/bilibili/douyin/reddit/x 有规则、v2ex 等返回 null）、/api/keys CRUD/RPM/作用域。
+
 ### Added（2026-12-26 究极搜索方案下一步：难题题库 / 需求类型层 / 引用核对）
 
 - 冷门多约束难题题库：`src/core/eval-suite.ts` 内置 24 题（中英各 12，覆盖工具选型/消费决策/开发排障/网络主机/本地推理/学术等），每题带约束与信号组；`npm run eval -- --suite hard [--zh N] [--en N] [--category X] [--report out.json]` 输出信号覆盖率、域名多样性、按引擎擂台表（调用/有结果/进前5/独家前5/信号组/均耗时）与 JSON 报告，基础 20 条行为不变。

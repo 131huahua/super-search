@@ -80,6 +80,9 @@ const MANIFEST_PLATFORM = z.object({
   auth: z.string().optional(),
   needs_login_in_browser: z.boolean().optional(),
   browser_fallback: z.boolean().optional(),
+  // 实测记录（search/read 的实测结论）与浏览器读法配置；控制台详情抽屉展示用
+  measured: z.record(z.string(), z.string()).optional(),
+  browser_read: z.unknown().optional(),
   notes: z.string().optional(),
   // 阶段 3 分类/登录态/出口字段：旧注册表/夹具缺省时在下面的投影里补默认值
   login_mode: z.enum(['none', 'optional', 'required']).optional(),
@@ -130,6 +133,12 @@ export const COMMUNITY_PLATFORM_DESCRIPTOR = z.object({
   needs_login: z.boolean(),
   default_enabled: z.boolean(),
   notes: z.string().nullable(),
+  /** 检索 / 正文读取的首选方式（site/api/browser/web_fetch 等），由注册表 search/read 字段来 */
+  search_method: z.string().optional(),
+  read_method: z.string().optional(),
+  measured: z.record(z.string(), z.string()).optional(),
+  browser_fallback: z.boolean().optional(),
+  browser_read: z.unknown().optional(),
 });
 
 export type CommunityPlatformDescriptor = z.infer<typeof COMMUNITY_PLATFORM_DESCRIPTOR>;
@@ -268,6 +277,11 @@ export function loadCommunityCatalog(
       needs_login: needsLogin,
       default_enabled: tier === 'first',
       notes: p.notes ?? null,
+      search_method: p.search.method,
+      read_method: p.read.method,
+      ...(p.measured ? { measured: p.measured } : {}),
+      ...(p.browser_fallback !== undefined ? { browser_fallback: p.browser_fallback } : {}),
+      ...(p.browser_read !== undefined ? { browser_read: p.browser_read } : {}),
     });
   });
 

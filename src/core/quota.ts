@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, renameSync, readFileSync, rmSync, statSync, unl
 import { open, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { PolicyMode, ProviderQuota, SkipReason } from './route.js';
+import { resetOccurrences, type QuotaResetRule } from './quotaWatch.js';
 
 interface UsageEntry {
   monthlyKey?: string;
@@ -19,6 +20,10 @@ interface UsageEntry {
   spentCny?: number;
   /** 累计调用次数，永不归零（展示用；旧账本升级时从本月次数起算） */
   totalCalls?: number;
+  /** 官方额度周期的起点（ISO 时间；用于按官方刷新时间而不是自然月滚零） */
+  cycleKey?: string;
+  /** 当前官方周期内计入额度的调用次数（自然月规则下与 monthlyUsed 同口径，按天规则每天归零） */
+  cycleCalls?: number;
 }
 
 interface LedgerFile {
@@ -36,6 +41,8 @@ interface Delta {
   monthCalls: number;
   /** 累计调用次数增量（所有引擎都记，永不归零） */
   totalCalls: number;
+  /** 官方周期内调用次数增量（仅对配置官方刷新规则且实际用了 key 的调用累加） */
+  cycleCalls: number;
   dayCost: number;
   /** 本月花费增量；与 totalCost 分开记，月限额与累计展示各用各的 */
   monthCost: number;
@@ -53,6 +60,10 @@ export interface LedgerSnapshot {
   monthCalls: number;
   /** 累计调用次数（永不重置） */
   totalCalls: number;
+  /** 官方周期内调用次数（仅在配置了官方刷新规则时返回；按 rules 的重置时刻归零） */
+  cycleCalls?: number;
+  /** 当前官方周期起点 ISO（规则为固定未来时间时可能缺省） */
+  cycleStartAt?: string;
   /** 每日次数上限（配置了才有） */
   limitDaily?: number;
   /** 每月次数上限（配置了才有） */
@@ -88,6 +99,17 @@ function dayKey(d = new Date()): string {
  * 谁后写谁就把对方的记录整段抹掉，累计花费能凭空倒退。所以每次落盘都在锁内
  * 重新读盘、叠加本进程的增量，再写回。
  */
+/** 账本可选项：官方周期解析器让同一份账本按各引擎官方刷新规则滚零，而预算仍按自然月。 */
+export interface QuotaLedgerOptions {
+  monthlyCny?: number;
+  totalCny: number;
+  policy: PolicyMode;
+  /** 输入 provider id，返回官方重置规则；无规则/不刷新返回 undefined（保持自然月口径） */
+  cycleResolver?: (providerId: string) => QuotaResetRule | undefined;
+  /** 当前时间（毫秒）；测试可注入假时钟验证跨周期，默认 Date.now */
+  now?: () => number;
+}
+
 export class QuotaLedger {
   private data: LedgerFile;
   private queue: Promise<void> = Promise.resolve();
@@ -167,7 +189,7 @@ export class QuotaLedger {
 
   constructor(
     private readonly filePath: string,
-    private opts: { monthlyCny?: number; totalCny: number; policy: PolicyMode },
+    private opts: QuotaLedgerOptions,
   ) {
     try {
       this.data = this.read();
@@ -204,7 +226,13 @@ export class QuotaLedger {
   }
 
   configure(opts: { monthlyCny?: number; totalCny: number; policy: PolicyMode }): void {
-    this.opts = opts;
+    // 保留构造时注入的 cycleResolver：configure 只改预算/策略，不能顺手把官方周期规则清掉
+    this.opts = { ...this.opts, ...opts };
+  }
+
+  /** 账本使用的当前时间；独立成方法方便测试注入时钟，不改变生产默认值。 */
+  private now(): number {
+    return this.opts.now ? this.opts.now() : Date.now();
   }
 
   private read(): LedgerFile {
@@ -225,6 +253,14 @@ export class QuotaLedger {
       // 旧账本只记当日花费。累计值从它起算——宁可少算历史，也不能把已花的钱当没花过
       const currentMonth = monthKey();
       for (const entry of Object.values(parsed.providers)) {
+        // 旧账本没有周期字段；非法类型直接丢弃，下一次 roll 会重新迁移
+        if (entry.cycleKey !== undefined && typeof entry.cycleKey !== 'string') delete entry.cycleKey;
+        if (
+          entry.cycleCalls !== undefined &&
+          (typeof entry.cycleCalls !== 'number' || !Number.isFinite(entry.cycleCalls) || entry.cycleCalls < 0)
+        ) {
+          delete entry.cycleCalls;
+        }
         if (entry.spentCny === undefined) entry.spentCny = entry.daySpentCny ?? 0;
         // 旧账本没有「本月调用次数/累计调用次数」：用 monthlyUsed（计费口径）起算，
         // 但同月里当日调用数更大时以当日为准（free 无上限引擎 monthlyUsed 恒为 0，
@@ -274,7 +310,7 @@ export class QuotaLedger {
     return fresh;
   }
 
-  private roll(entry: UsageEntry, at: number = Date.now()): void {
+  private roll(entry: UsageEntry, at: number = Date.now(), id?: string): void {
     // 用「这笔调用发生的时刻」而不是当前时刻：23:59:59 的调用如果等到 00:00:01
     // 才落盘，按落盘时间算就会被记到新的一天 / 新的月
     const when = new Date(at);
@@ -294,11 +330,39 @@ export class QuotaLedger {
       // 月限额跟着自然月归零；累计 spentCny / totalCalls 不动
       entry.monthSpentCny = 0;
     }
+
+    // 官方额度周期：预算/统计仍按自然月，但「已用/额度余量」跟引擎自己的官方刷新时刻走
+    const rule = id ? this.opts.cycleResolver?.(id) : undefined;
+    if (!rule) return;
+    const prev = resetOccurrences(rule, at).prev;
+    const key = prev !== undefined ? new Date(prev).toISOString() : 'initial';
+    if (entry.cycleKey === undefined) {
+      // 升级迁移：自然月 1 日规则先沿用本月次数，按天规则沿用当日次数（避免一升级就把已用清零）；
+      // 自定义续期日（如 Firecrawl 27 日）没有历史周期数据，不能拿整月次数冒充，只能从 0 起算
+      const naturalMonthly = rule.type === 'monthly-day' && rule.day === 1 && (rule.hour ?? 0) === 0 && (rule.minute ?? 0) === 0;
+      const naturalDaily = rule.type === 'daily' && (rule.hour ?? 0) === 0 && (rule.minute ?? 0) === 0;
+      entry.cycleCalls = naturalMonthly ? (entry.monthCalls ?? 0) : naturalDaily ? (entry.dayCalls ?? 0) : 0;
+      entry.cycleKey = key;
+    } else if (
+      entry.cycleKey !== key &&
+      (entry.cycleKey === 'initial' || (key !== 'initial' && key > entry.cycleKey))
+    ) {
+      // 只向前跨周期归零：多条增量乱序补写时，旧周期事件不能把新周期计数抹掉
+      entry.cycleKey = key;
+      entry.cycleCalls = 0;
+    }
+  }
+
+  /** 当前额度口径的已用次数：one-time 只看一次性累计；有官方规则的按官方周期；其余按自然月。 */
+  private usedFor(id: string, entry: UsageEntry, quota: ProviderQuota | undefined): number {
+    if (quota?.kind === 'one-time') return entry.oneTimeUsed ?? 0;
+    return this.opts.cycleResolver?.(id) ? (entry.cycleCalls ?? 0) : (entry.monthlyUsed ?? 0);
   }
 
   private applyDelta(file: LedgerFile, id: string, d: Delta): void {
     const entry = file.providers[id] ?? (file.providers[id] = {});
-    this.roll(entry, d.at);
+    this.roll(entry, d.at, id);
+    entry.cycleCalls = (entry.cycleCalls ?? 0) + d.cycleCalls;
     entry.monthlyUsed = (entry.monthlyUsed ?? 0) + d.monthly;
     entry.monthCalls = (entry.monthCalls ?? 0) + d.monthCalls;
     entry.monthSpentCny = (entry.monthSpentCny ?? 0) + d.monthCost;
@@ -347,7 +411,7 @@ export class QuotaLedger {
     // 路由会在缓存命中判断之前对每个候选调一次 canCall，
     // 用 entry() 插空壳等于让一次纯读变成写，还会被后续落盘写进账本
     const entry: UsageEntry = this.data.providers[id] ?? {};
-    this.roll(entry);
+    this.roll(entry, this.now(), id);
 
     // paid：策略 → 总闸 → 次数上限，依次收窄
     if (quota.kind === 'paid') {
@@ -356,10 +420,10 @@ export class QuotaLedger {
     }
     if (this.overCountCap(entry, quota)) return false;
     if (quota.kind === 'one-time') {
-      return quota.limit === undefined || (entry.oneTimeUsed ?? 0) < quota.limit;
+      return quota.limit === undefined || this.usedFor(id, entry, quota) < quota.limit;
     }
     if (quota.kind === 'monthly' || quota.kind === 'free' || quota.kind === 'paid') {
-      return quota.limit === undefined || (entry.monthlyUsed ?? 0) < quota.limit;
+      return quota.limit === undefined || this.usedFor(id, entry, quota) < quota.limit;
     }
     return true;
   }
@@ -427,12 +491,12 @@ export class QuotaLedger {
     // this.data 整体换成磁盘版本，之前取的 entry 变成孤儿，limit 判断会读到
     // 刷新前的旧用量，跨进程时少算别人刚记的次数并放行
     const entry = this.entry(id);
-    this.roll(entry);
+    this.roll(entry, this.now(), id);
     const held = this.inflight.get(id) ?? { units: 0, costCny: 0 };
     // 日/月次数上限：把本引擎已放出去的在途调用一起算上，防止并发越过上限
     if (this.overCountCap(entry, quota, held.units)) return 'quota_exhausted';
     if (quota.limit !== undefined) {
-      const used = quota.kind === 'one-time' ? (entry.oneTimeUsed ?? 0) : (entry.monthlyUsed ?? 0);
+      const used = this.usedFor(id, entry, quota);
       if (used + held.units + 1 > quota.limit) return 'quota_exhausted';
     }
 
@@ -459,6 +523,8 @@ export class QuotaLedger {
   ): void {
     const units = usage.units ?? 1;
     const cost = usage.costCny ?? 0;
+    // 只有实际用了引擎 key（quota 非 undefined）的调用才计入官方额度周期；匿名兜底不占官方额度
+    const cycleCalls = quota !== undefined && this.opts.cycleResolver?.(id) ? units : 0;
     const d: Delta = {
       monthly:
         quota?.kind === 'monthly' ||
@@ -472,10 +538,11 @@ export class QuotaLedger {
       calls: units,
       monthCalls: units,
       totalCalls: units,
+      cycleCalls,
       dayCost: cost,
       monthCost: cost,
       totalCost: cost,
-      at: Date.now(),
+      at: this.now(),
     };
 
     this.applyDelta(this.data, id, d);
@@ -487,10 +554,11 @@ export class QuotaLedger {
       acc.calls += d.calls;
       acc.monthCalls += d.monthCalls;
       acc.totalCalls += d.totalCalls;
+      acc.cycleCalls += d.cycleCalls;
       acc.dayCost += d.dayCost;
       acc.monthCost += d.monthCost;
       acc.totalCost += d.totalCost;
-      acc.at = Math.max(acc.at ?? 0, d.at ?? Date.now());
+      acc.at = Math.max(acc.at ?? 0, d.at ?? this.now());
     } else {
       this.pending.set(id, { ...d });
     }
@@ -520,9 +588,9 @@ export class QuotaLedger {
     // 在这里插空壳会让「看一眼状态」也改动账本
     this.refresh();
     const entry: UsageEntry = this.data.providers[id] ?? {};
-    this.roll(entry);
-    const used =
-      quota?.kind === 'one-time' ? (entry.oneTimeUsed ?? 0) : (entry.monthlyUsed ?? 0);
+    this.roll(entry, this.now(), id);
+    const rule = this.opts.cycleResolver?.(id);
+    const used = this.usedFor(id, entry, quota);
     const limit = quota?.limit;
     return {
       used,
@@ -531,6 +599,12 @@ export class QuotaLedger {
       dayCalls: entry.dayCalls ?? 0,
       monthCalls: entry.monthCalls ?? 0,
       totalCalls: entry.totalCalls ?? 0,
+      ...(rule
+        ? {
+            cycleCalls: entry.cycleCalls ?? 0,
+            ...(entry.cycleKey && entry.cycleKey !== 'initial' ? { cycleStartAt: entry.cycleKey } : {}),
+          }
+        : {}),
       ...(quota?.limitDaily !== undefined ? { limitDaily: quota.limitDaily } : {}),
       ...(quota?.limitMonthly !== undefined ? { limitMonthly: quota.limitMonthly } : {}),
       daySpentCny: Math.round((entry.daySpentCny ?? 0) * 10000) / 10000,
@@ -616,6 +690,7 @@ export class QuotaLedger {
       current.calls -= d.calls;
       current.monthCalls -= d.monthCalls;
       current.totalCalls -= d.totalCalls;
+      current.cycleCalls -= d.cycleCalls;
       current.dayCost -= d.dayCost;
       current.monthCost -= d.monthCost;
       current.totalCost -= d.totalCost;
@@ -625,6 +700,7 @@ export class QuotaLedger {
         current.calls === 0 &&
         current.monthCalls === 0 &&
         current.totalCalls === 0 &&
+        current.cycleCalls === 0 &&
         current.dayCost === 0 &&
         current.monthCost === 0 &&
         current.totalCost === 0
